@@ -1,7 +1,8 @@
 // The two feeds. A: Alchemy Yellowstone gRPC, every successful transaction that touches pump's event authority (every
 // pump instruction that emits an event), at PROCESSED. B: a Helius websocket on the mint-authority account, launches
 // only: an independent second source for the launches, reconciled against A.
-// Both reconnect with backoff; A resumes from the last slot it saw (Alchemy replays up to 6000 slots).
+// Both reconnect with backoff; A resumes from the last slot it saw when the provider still holds it (Alchemy replays up
+// to 6000 slots, Chainstack ~100); a provider that answers "too old" gets a fresh subscription instead (a gap).
 import ClientModule, { CommitmentLevel } from "@triton-one/yellowstone-grpc";
 import WebSocket from "ws";
 import { secret, websocketUrl } from "./keys.ts";
@@ -13,21 +14,26 @@ export const feedStats = { grpc: { txs: 0, reconnects: 0, lastSlot: 0, lastMs: 0
 const Client: any = (ClientModule as any).default ?? ClientModule;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+// "11 OUT_OF_RANGE: broadcast from <slot> is not available" (Chainstack) and the like: replaying that far is impossible,
+// and retrying the same slot would never connect.
+const TOO_OLD = /out_of_range|not available|from.?slot/i;
+
 export async function runGrpc(onTx: (d: Decoded) => void): Promise<never> {
   const token = secret("grpc");
+  let replay = true;
   for (let attempt = 0; ; attempt++) {
     try {
       const client = new Client(mod.providers.grpc_endpoint, token, { "grpc.max_receive_message_length": 64 * 1024 * 1024 });
       const stream = await client.subscribe();
       const done = new Promise<void>((resolve) => {
-        stream.on("error", (e: Error) => { console.error(`[grpc] ${e.message.slice(0, 160)}`); resolve(); });
+        stream.on("error", (e: Error) => { console.error(`[grpc] ${e.message.slice(0, 160)}`); if (TOO_OLD.test(e.message)) replay = false; resolve(); });
         stream.on("end", () => resolve());
         stream.on("close", () => resolve());
       });
       stream.on("data", (u: any) => {
         if (!u.transaction) return;
         const seen = Date.now();
-        feedStats.grpc.txs++; feedStats.grpc.lastMs = seen; feedStats.grpc.lastSlot = Number(u.transaction.slot);
+        feedStats.grpc.txs++; feedStats.grpc.lastMs = seen; feedStats.grpc.lastSlot = Number(u.transaction.slot); replay = true;
         const d = decodeGrpc(u, seen);
         if (d && (d.launches.length || d.trades.length)) onTx(d);
       });
@@ -36,7 +42,7 @@ export async function runGrpc(onTx: (d: Decoded) => void): Promise<never> {
         transactions: { pump: { vote: false, failed: false, accountInclude: [EVENT_AUTHORITY], accountExclude: [], accountRequired: [] } },
         commitment: CommitmentLevel.PROCESSED,
       };
-      if (feedStats.grpc.lastSlot) req.fromSlot = String(feedStats.grpc.lastSlot - 2);
+      if (feedStats.grpc.lastSlot && replay) req.fromSlot = String(feedStats.grpc.lastSlot - 2);
       await new Promise<void>((res, rej) => stream.write(req, (e: Error | null) => (e ? rej(e) : res())));
       const ping = setInterval(() => stream.write({ ping: { id: 1 }, accounts: {}, slots: {}, transactions: {}, transactionsStatus: {}, blocks: {}, blocksMeta: {}, entry: {}, accountsDataSlice: [] }), 10_000);
       // a stream that goes silent for 30 s is dead even if nobody said so
@@ -46,6 +52,7 @@ export async function runGrpc(onTx: (d: Decoded) => void): Promise<never> {
       clearInterval(ping); clearInterval(watchdog);
     } catch (e) {
       console.error(`[grpc] connect failed: ${(e as Error).message.slice(0, 160)}`);
+      if (TOO_OLD.test((e as Error).message)) replay = false;
     }
     feedStats.grpc.reconnects++;
     await sleep(Math.min(30_000, 1000 * 2 ** attempt));
