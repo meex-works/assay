@@ -4,3 +4,4 @@ data/
 *.log
 web/.wrangler/
 .env
+.DS_Store
