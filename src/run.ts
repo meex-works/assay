@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import { cfg, mod } from "./config.ts";
 import { Coin, fundStats, fundingOf } from "./coin.ts";
-import { feedStats, runGrpc, runWebsocket } from "./feeds.ts";
+import { cancelGrpc, feedStats, runGrpc, runWebsocket } from "./feeds.ts";
 import { fetchMeta, metaStats } from "./meta.ts";
 import { KNOWN, type Decoded, type Launch } from "./pump.ts";
 import { evaluate, postText } from "./pure.ts";
@@ -162,4 +162,6 @@ console.log(`  checks off: ${Object.entries(mod.checks).filter(([, v]) => !v).ma
 if (!mod.grpc && !mod.websocket) { console.error("both feeds are off: nothing to do (feeds.grpc / feeds.websocket in the config)"); process.exit(1); }
 if (!mod.grpc) console.warn("feeds.grpc is off: launches only, no trades. Every coin will read as dead at 0:30.");
 if (mod.grpc) void runGrpc(onTx);
+// systemd's restart sends SIGTERM: cancel the gRPC stream first so the next process gets the slot at once (11-26)
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => { cancelGrpc(); setTimeout(() => process.exit(0), 300); });
 if (mod.websocket) void runWebsocket((d: Decoded) => { for (const l of d.launches) onLaunch(l, "helius"); });

@@ -50,9 +50,8 @@ if (mod.grpc && lookup("grpc")) {
     const stream = await client.subscribe();
     const got = new Promise<number>((res, rej) => { stream.on("data", (u: any) => u.slot && res(Number(u.slot.slot))); stream.on("error", (e: Error) => rej(e)); });
     await new Promise<void>((res, rej) => stream.write({ slots: { s: {} }, accounts: {}, transactions: {}, transactionsStatus: {}, blocks: {}, blocksMeta: {}, entry: {}, accountsDataSlice: [], commitment: 0 }, (e: Error | null) => (e ? rej(e) : res())));
-    const slot = await withTimeout(got, 15_000, "gRPC");
+    const slot = await withTimeout(got, 15_000, "gRPC").finally(() => { try { stream.cancel?.(); } catch {} });   // frees the slot now (11-26)
     ok("gRPC stream", `${mod.providers.grpc_endpoint} · slot ${slot}`);
-    stream.destroy?.();
   } catch (e) { fail("gRPC stream failed", `${(e as Error).message.slice(0, 160)}. Check providers.grpc_endpoint and GRPC_TOKEN; gRPC is usually a paid add-on (docs/tutorials/02-keys.md)`); }
 } else skip("gRPC", mod.grpc ? "no key" : "feeds.grpc is off");
 

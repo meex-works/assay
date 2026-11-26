@@ -18,15 +18,27 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // and retrying the same slot would never connect.
 const TOO_OLD = /out_of_range|not available|from.?slot/i;
 
+// 11-26 (Chainstack support, ticket 24462): destroy()/end() only close OUR side, so the server kept the subscription,
+// and one of the plan's two stream slots, for ~40 s after each drop ("8 RESOURCE_EXHAUSTED: Concurrent Yellowstone
+// Geyser stream limit reached" on the reconnect). cancel() ends it server-side; our own cancel echoes back as CANCELLED,
+// which is a normal stop, not an error.
+let current: any = null;
+/** Cancel the open stream so its slot frees now (shutdown calls this). */
+export function cancelGrpc(): void { try { current?.cancel(); } catch {} }
+
 export async function runGrpc(onTx: (d: Decoded) => void): Promise<never> {
   const token = secret("grpc");
   let replay = true;
   for (let attempt = 0; ; attempt++) {
+    let stream: any = null;
+    let stopping: string | null = null;
+    const stop = (why: string) => { if (stopping) return; stopping = why; try { stream?.cancel(); } catch {} };
     try {
       const client = new Client(mod.providers.grpc_endpoint, token, { "grpc.max_receive_message_length": 64 * 1024 * 1024 });
-      const stream = await client.subscribe();
+      stream = await client.subscribe();
+      current = stream;
       const done = new Promise<void>((resolve) => {
-        stream.on("error", (e: Error) => { console.error(`[grpc] ${e.message.slice(0, 160)}`); if (TOO_OLD.test(e.message)) replay = false; resolve(); });
+        stream.on("error", (e: Error) => { if (!stopping) console.error(`[grpc] ${e.message.slice(0, 160)}`); if (TOO_OLD.test(e.message)) replay = false; resolve(); });
         stream.on("end", () => resolve());
         stream.on("close", () => resolve());
       });
@@ -46,7 +58,9 @@ export async function runGrpc(onTx: (d: Decoded) => void): Promise<never> {
       await new Promise<void>((res, rej) => stream.write(req, (e: Error | null) => (e ? rej(e) : res())));
       const ping = setInterval(() => stream.write({ ping: { id: 1 }, accounts: {}, slots: {}, transactions: {}, transactionsStatus: {}, blocks: {}, blocksMeta: {}, entry: {}, accountsDataSlice: [] }), 10_000);
       // a stream that goes silent for 30 s is dead even if nobody said so
-      const watchdog = setInterval(() => { if (Date.now() - feedStats.grpc.lastMs > 30_000) stream.destroy?.(); }, 5_000);
+      const watchdog = setInterval(() => {
+        if (Date.now() - feedStats.grpc.lastMs > 30_000) { console.error("[grpc] stream went quiet; cancelling"); stop("quiet"); }
+      }, 5_000);
       attempt = 0;
       await done;
       clearInterval(ping); clearInterval(watchdog);
@@ -54,6 +68,8 @@ export async function runGrpc(onTx: (d: Decoded) => void): Promise<never> {
       console.error(`[grpc] connect failed: ${(e as Error).message.slice(0, 160)}`);
       if (TOO_OLD.test((e as Error).message)) replay = false;
     }
+    stop("closed");   // whatever ended it, make sure the server lets the slot go before we reconnect
+    if (current === stream) current = null;
     feedStats.grpc.reconnects++;
     await sleep(Math.min(30_000, 1000 * 2 ** attempt));
   }
