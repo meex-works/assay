@@ -56,7 +56,7 @@ watch: true
 
 store:
   path: data/assay.db    # SQLite; created on first run. Never delete it on a running instance: originality needs history.
-  keep_trades_days: 8
+  keep_trades_days: 3   # ~3.6M trades a day; the live checks need only each coin's first 30 minutes
 
 # The read-only JSON API the front end uses (src/api.ts). Runs as its own process.
 api:
