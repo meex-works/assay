@@ -24,6 +24,10 @@ CREATE TABLE IF NOT EXISTS launches (
 CREATE INDEX IF NOT EXISTS launches_sym_n ON launches(sym_n, seen_ms);
 CREATE INDEX IF NOT EXISTS launches_name_n ON launches(name_n, seen_ms);
 CREATE INDEX IF NOT EXISTS launches_creator ON launches(creator, seen_ms);
+-- 12-03: creatorLaunches asks (creator = ? OR signer = ?); with no signer index SQLite scanned all 1.2M launches, 40.9 s a
+-- call on the box, once per judged coin, on assay's only thread. That stall tripped the 30 s stream watchdog, lost launches
+-- on the replay and backed the stream up into memory until the heap ran out (the daily crash). Built once at startup.
+CREATE INDEX IF NOT EXISTS launches_signer ON launches(signer, seen_ms);
 CREATE INDEX IF NOT EXISTS launches_uri ON launches(uri);
 CREATE INDEX IF NOT EXISTS launches_image ON launches(image_sha);
 CREATE TABLE IF NOT EXISTS trades (
