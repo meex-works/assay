@@ -29,12 +29,17 @@ export function cancelGrpc(): void { try { current?.cancel(); } catch {} }
 export async function runGrpc(onTx: (d: Decoded) => void): Promise<never> {
   const token = secret("grpc");
   let replay = true;
+  // 12-03: ONE client for the process. A new Client on every reconnect opened a new gRPC channel each time and never closed
+  // the old one; grpc-js keeps open channels registered, so ~8 reconnects an hour stranded ~8 channels an hour. A channel
+  // reconnects its own transport; it's replaced (and the old one closed) only after a failed connect.
+  let client: InstanceType<typeof Client> | null = null;
+  const dropClient = () => { try { (client as any)?._client?.close?.(); } catch {} client = null; };
   for (let attempt = 0; ; attempt++) {
     let stream: any = null;
     let stopping: string | null = null;
     const stop = (why: string) => { if (stopping) return; stopping = why; try { stream?.cancel(); } catch {} };
     try {
-      const client = new Client(mod.providers.grpc_endpoint, token, { "grpc.max_receive_message_length": 64 * 1024 * 1024 });
+      client ??= new Client(mod.providers.grpc_endpoint, token, { "grpc.max_receive_message_length": 64 * 1024 * 1024 });
       stream = await client.subscribe();
       current = stream;
       const done = new Promise<void>((resolve) => {
@@ -67,6 +72,7 @@ export async function runGrpc(onTx: (d: Decoded) => void): Promise<never> {
     } catch (e) {
       console.error(`[grpc] connect failed: ${(e as Error).message.slice(0, 160)}`);
       if (TOO_OLD.test((e as Error).message)) replay = false;
+      else dropClient();   // a fresh channel next time; a replay that's too old isn't the channel's fault
     }
     stop("closed");   // whatever ended it, make sure the server lets the slot go before we reconnect
     if (current === stream) current = null;

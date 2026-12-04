@@ -6,14 +6,18 @@
 //   npm run silent -- --set feeds.websocket=false --set checks.links=false     any setting, for this run only
 import { createHash } from "node:crypto";
 import { cfg, mod } from "./config.ts";
-import { Coin, fundStats, fundingOf } from "./coin.ts";
+import { Coin, fundMemory, fundStats, fundingOf } from "./coin.ts";
 import { cancelGrpc, feedStats, runGrpc, runWebsocket } from "./feeds.ts";
 import { fetchMeta, metaStats } from "./meta.ts";
 import { KNOWN, type Decoded, type Launch } from "./pump.ts";
 import { evaluate, postText } from "./pure.ts";
 import { rpcStats } from "./rpc.ts";
 import { priceStats } from "./price.ts";
-import { db, insCheck, insGap, insMetric, insPost, pruneTrades, saveLaunch, saveTrade, setMeta, tx } from "./store.ts";
+import { db, firstKeptTrade, insCheck, insGap, insMetric, insPost, pruneTradesChunk, saveLaunch, saveTrade, setMeta, tx } from "./store.ts";
+
+// 12-03: SQLite's default cache is 2 MB; against a 20 GB database on a network Volume nearly every index write was a disk
+// read on the only thread. 128 MB keeps the hot index pages in memory (inside the unit's 1200M; the API process keeps its own).
+db.exec("PRAGMA cache_size = -131072");
 import { onTrade, startWatch, tick, watches } from "./tape.ts";
 import * as tg from "./telegram.ts";
 
@@ -111,9 +115,21 @@ setInterval(() => {
     seenBy.delete(m);
   }
 }, 10_000);
-setInterval(() => pruneTrades.run(Date.now() - mod.keepTradesDays * 86_400_000), 3_600_000);
+let pruning = false;
+async function pruneTrades() {
+  if (pruning) return;
+  pruning = true;
+  try {
+    const keep = firstKeptTrade.get(Date.now() - mod.keepTradesDays * 86_400_000) as { id: number } | undefined;
+    if (!keep) return;   // nothing old enough (or no trades at all)
+    // 2,000 rows a chunk, then back to the event loop: the stream keeps flowing while an hour's ~150k old rows go
+    while (Number(pruneTradesChunk.run(keep.id, 2_000).changes) > 0) await new Promise((r) => setTimeout(r, 0));
+  } catch (e) { console.error(`[prune] ${(e as Error).message}`); }
+  finally { pruning = false; }
+}
+setInterval(() => void pruneTrades(), 3_600_000);
 setInterval(() => {
-  const m = { ...stats, coins: coins.size, watches: watches.size, feeds: feedStats, rpc: rpcStats, funding: fundStats, meta: metaStats, prices: priceStats, telegram: tg.tgStats, rssMb: Math.round(process.memoryUsage().rss / 1e6) };
+  const m = { ...stats, coins: coins.size, watches: watches.size, feeds: feedStats, rpc: rpcStats, funding: { ...fundStats, memory: fundMemory() }, meta: metaStats, prices: priceStats, telegram: tg.tgStats, rssMb: Math.round(process.memoryUsage().rss / 1e6) };
   insMetric.run(Date.now(), JSON.stringify(m));
   console.log(`[${new Date().toISOString().slice(11, 19)}] launches ${stats.launches} (grpc ${stats.grpcLaunches}, helius ${stats.heliusLaunches}) · judged ${stats.evaluated} · dead ${stats.dead} (under $${mod.dead.mcUsd}: ${stats.deadMc}) · pure+alive ${stats.posted + stats.control + stats.capped} (posted ${stats.posted}, control ${stats.control}, capped ${stats.capped}) · meta ${metaStats.ok}/${metaStats.ok + metaStats.failed} · rpc ${rpcStats.calls} (429 ${rpcStats.throttled}) · watches ${watches.size} · ${m.rssMb} MB`);
 }, 60_000);

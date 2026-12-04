@@ -2,49 +2,54 @@
 import { cfg, mod } from "./config.ts";
 import { KNOWN, type Launch, type Trade } from "./pump.ts";
 import { funderOf, rpc, type Funding } from "./rpc.ts";
-import { bumpEarly, funderCoins, getWallet, insEarly, setFunder } from "./store.ts";
+import { bumpEarly, funderCoins, getHub, getWallet, insEarly, setFunder, setHub } from "./store.ts";
 import type { Meta } from "./meta.ts";
 import { mcUsd } from "./price.ts";
+import { Lookups } from "./lookups.ts";
 
 export type Holder = { wallet: string; firstMs: number; firstSlotOffset: number; bought: bigint; sold: bigint; peak: bigint; buyQuote: bigint };
 
 // ── funding, cached across coins (the cross-coin index in miniature) ───────────────────────────────────────────────
-const funding = new Map<string, Promise<Funding>>();
-const hubs = new Map<string, Promise<boolean>>();
-export const fundStats = { lookups: 0, cached: 0, hubChecks: 0 };
+// 🔴 The answers live in SQLite (wallets.funder, hubs). Memory holds only lookups in flight and recent failures (lookups.ts):
+// the old per-wallet memos grew with every holder and ran the heap out about once a day (12-01 → 12-03).
+const RETRY_MS = 10 * 60_000;                 // a failed lookup is retried after this, not on every call
+const HUB_RECHECK_MS = 7 * 86_400_000;        // a hub verdict is good for a week
+const fundLookups = new Lookups<Funding>(RETRY_MS);
+const hubLookups = new Lookups<boolean>(RETRY_MS);
+export const fundStats = { lookups: 0, cached: 0, hubChecks: 0, hubCached: 0 };
+/** What the lookups hold in memory now (in flight, recent failures): should stay small however long assay runs. */
+export const fundMemory = () => ({ funding: fundLookups.size, hubs: hubLookups.size });
 
-const NONE: Funding = { class: null, funder: null, firstActiveS: null };
+const none = (): Funding => ({ class: null, funder: null, firstActiveS: null });
 export function fundingOf(wallet: string): Promise<Funding> {
-  if (!mod.funding) return Promise.resolve(NONE);   // funding: false — no lookups, no funder-based rules
-  let p = funding.get(wallet);
-  if (p) return p;
+  if (!mod.funding) return Promise.resolve(none());   // funding: false — no lookups, no funder-based rules
   const row = getWallet.get(wallet) as any;
-  if (row?.checked_ms) { fundStats.cached++; p = Promise.resolve({ class: row.class, funder: row.funder, firstActiveS: row.first_active_s }); }
-  else {
+  if (row?.checked_ms) { fundStats.cached++; return Promise.resolve({ class: row.class, funder: row.funder, firstActiveS: row.first_active_s }); }
+  return fundLookups.get(wallet, () => {
     fundStats.lookups++;
-    p = funderOf(wallet).then((f) => { setFunder.run(f.class, f.funder, f.firstActiveS, Date.now(), wallet); return f; })
-      .catch(() => ({ class: null, funder: null, firstActiveS: null }));
-  }
-  funding.set(wallet, p);
-  return p;
+    return funderOf(wallet).then((f) => { setFunder.run(wallet, f.class, f.funder, f.firstActiveS, Date.now()); return f; });
+  }, none);
 }
 
 /**
  * Is a funder a hub (an exchange or a router: thousands of transactions an hour)? Wallets funded by the same hub are not
  * linked by it. A full page of signatures spanning under 6 hours = hub. The verified disperser (0.1 tx/min) isn't one.
+ * The verdict is kept in SQLite for a week (it used to be redone after every restart); a failed check answers the last
+ * verdict, or "not a hub" when there is none.
  */
 export function isHub(funder: string): Promise<boolean> {
-  let p = hubs.get(funder);
-  if (!p) {
+  const row = getHub.get(funder) as any;
+  if (row && Date.now() - row.checked_ms < HUB_RECHECK_MS) { fundStats.hubCached++; return Promise.resolve(!!row.is_hub); }
+  const last = row ? !!row.is_hub : false;
+  return hubLookups.get(funder, () => {
     fundStats.hubChecks++;
-    p = rpc<{ blockTime: number | null }[]>("getSignaturesForAddress", [funder, { limit: 1000 }]).then((s) => {
-      if (s.length < 1000) return false;
+    return rpc<{ blockTime: number | null }[]>("getSignaturesForAddress", [funder, { limit: 1000 }]).then((s) => {
       const t = s.map((x) => x.blockTime ?? 0);
-      return Math.max(...t) - Math.min(...t) < 6 * 3600;
-    }).catch(() => false);
-    hubs.set(funder, p);
-  }
-  return p;
+      const hub = s.length >= 1000 && Math.max(...t) - Math.min(...t) < 6 * 3600;
+      setHub.run(funder, +hub, Date.now());
+      return hub;
+    });
+  }, () => last);
 }
 
 export function isDisperser(funder: string): boolean {

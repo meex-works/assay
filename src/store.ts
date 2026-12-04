@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS wallets (
   class TEXT, funder TEXT, first_active_s INTEGER, checked_ms INTEGER
 );
 CREATE INDEX IF NOT EXISTS wallets_funder ON wallets(funder);
+CREATE TABLE IF NOT EXISTS hubs ( funder TEXT PRIMARY KEY, is_hub INTEGER, checked_ms INTEGER ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS early_buyers ( mint TEXT, wallet TEXT, first_ms INTEGER, slot_offset INTEGER, PRIMARY KEY (mint, wallet) );
 CREATE INDEX IF NOT EXISTS early_buyers_wallet ON early_buyers(wallet);
 CREATE TABLE IF NOT EXISTS checks ( mint TEXT, at_ms INTEGER, stage TEXT, pure INTEGER, result_json TEXT );
@@ -62,17 +63,26 @@ export function saveLaunch(l: Launch, source: "grpc" | "helius") {
 }
 
 const insTrade = db.prepare(`INSERT OR IGNORE INTO trades VALUES (?,?,?,?,?,?,?,?,?,?)`);
-const upWallet = db.prepare(`INSERT INTO wallets (wallet, first_trade_ms, trades) VALUES (?, ?, 1)
-  ON CONFLICT(wallet) DO UPDATE SET trades = trades + 1`);
+// 12-03: every trade on the stream (8–9M a day) used to upsert its wallet's row to bump `trades` and `first_trade_ms`.
+// Nothing reads either column, and those random writes into a 1M-row table, synchronous on assay's only thread, kept it
+// waiting on disk until the stream backed up into memory and the heap ran out (daily, 12-01 → 12-03). A wallet row now
+// appears when its funding is looked up (setFunder) or it buys early (bumpEarly). The two columns stay, unwritten.
 export function saveTrade(t: Trade, keep: boolean) {
   if (keep) insTrade.run(t.sig, t.mint, t.slot, t.seenMs, t.user, +t.isBuy, t.tokens.toString(), t.quote.toString(), t.price, t.ixName);
-  upWallet.run(t.user, t.seenMs);
 }
 
 export const insEarly = db.prepare(`INSERT OR IGNORE INTO early_buyers VALUES (?,?,?,?)`);
-export const bumpEarly = db.prepare(`UPDATE wallets SET early_buys = early_buys + 1 WHERE wallet = ?`);
+export const bumpEarly = db.prepare(`INSERT INTO wallets (wallet, early_buys) VALUES (?, 1)
+  ON CONFLICT(wallet) DO UPDATE SET early_buys = early_buys + 1`);   // an upsert: the row no longer comes from saveTrade
 export const getWallet = db.prepare(`SELECT * FROM wallets WHERE wallet = ?`);
-export const setFunder = db.prepare(`UPDATE wallets SET class = ?, funder = ?, first_active_s = ?, checked_ms = ? WHERE wallet = ?`);
+// An upsert (12-03): the lookup can finish before the wallet's first trade is written (trades are saved in batches), and a
+// creator may never trade at all. The old UPDATE wrote nothing for those, so only the in-memory memo had the answer.
+export const setFunder = db.prepare(`INSERT INTO wallets (wallet, class, funder, first_active_s, checked_ms) VALUES (?, ?, ?, ?, ?)
+  ON CONFLICT(wallet) DO UPDATE SET class = excluded.class, funder = excluded.funder, first_active_s = excluded.first_active_s,
+  checked_ms = excluded.checked_ms`);
+export const getHub = db.prepare(`SELECT is_hub, checked_ms FROM hubs WHERE funder = ?`);
+export const setHub = db.prepare(`INSERT INTO hubs (funder, is_hub, checked_ms) VALUES (?, ?, ?)
+  ON CONFLICT(funder) DO UPDATE SET is_hub = excluded.is_hub, checked_ms = excluded.checked_ms`);
 /** How many distinct coins a funder's wallets bought early in (the disperser test). */
 export const funderCoins = db.prepare(`SELECT COUNT(DISTINCT e.mint) AS n FROM early_buyers e JOIN wallets w ON w.wallet = e.wallet WHERE w.funder = ?`);
 export const creatorLaunches = db.prepare(`SELECT COUNT(*) AS n FROM launches WHERE (creator = ? OR signer = ?) AND seen_ms > ? AND mint != ?`);
@@ -92,7 +102,11 @@ export const bumpPostEvents = db.prepare(`UPDATE posts SET events = events + 1 W
 export const insTimeline = db.prepare(`INSERT INTO timeline VALUES (?,?,?,?,?,?)`);
 export const insGap = db.prepare(`INSERT INTO gaps VALUES (?,?,?,?)`);
 export const insMetric = db.prepare(`INSERT INTO metrics VALUES (?,?)`);
-export const pruneTrades = db.prepare(`DELETE FROM trades WHERE seen_ms < ?`);
+// 12-03: the hourly prune was one `DELETE … WHERE seen_ms < ?` with no seen_ms index: a scan of ~11M rows on a network
+// Volume, synchronous on assay's only thread. Rows go in insert order, so rowid order is time order: find the first row
+// to keep (a short scan from the oldest end), then delete below it in small chunks with the stream served in between.
+export const firstKeptTrade = db.prepare(`SELECT rowid AS id FROM trades WHERE seen_ms >= ? ORDER BY rowid LIMIT 1`);
+export const pruneTradesChunk = db.prepare(`DELETE FROM trades WHERE rowid IN (SELECT rowid FROM trades WHERE rowid < ? ORDER BY rowid LIMIT ?)`);
 
 /** Run fn inside one transaction (the trade stream writes in batches). */
 export function tx<T>(fn: () => T): T {

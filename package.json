@@ -15,7 +15,8 @@
     "api": "node src/api.ts",
     "doctor": "node src/doctor.ts",
     "web": "node scripts/build-extension.mjs && cp overlay/assay.user.js web/public/assay.user.js && cp extension/assay-extension.zip web/public/assay-extension.zip && cd web && npx wrangler deploy",
-    "extension": "node scripts/build-extension.mjs"
+    "extension": "node scripts/build-extension.mjs",
+    "test": "node --test test/*.test.ts"
   },
   "dependencies": {
     "@coral-xyz/anchor": "^0.31.1",

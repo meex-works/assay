@@ -34,7 +34,12 @@ export type Trade = {
 export type Decoded = { sig: string; slot: number; seenMs: number; launches: Launch[]; trades: Trade[]; truncated: boolean; source: "cpi" | "logs" | "none" };
 
 const big = (v: { toString(): string } | null | undefined) => (v == null ? 0n : BigInt(v.toString()));
-const b58 = (v: { toBase58(): string }) => v.toBase58();
+// 12-03: base58 encoding builds its string one character at a time, which V8 keeps as a chain of pieces: ~1.1 KB per
+// address instead of ~60 bytes, and every trade holds several for 30 minutes. A latin1 round trip (base58 is ASCII, so
+// it's exact) returns one flat string; measured on Node 24, ~1 KB less per address at no measurable cost.
+const flat = (s: string): string => Buffer.from(s, "latin1").toString("latin1");
+const b58 = (v: { toBase58(): string }) => flat(v.toBase58());
+const b58bytes = (k: Uint8Array): string => flat(bs58.encode(k));
 
 function decodeEvent(b64: string) {
   try { return coder.events.decode(b64); } catch { return null; }
@@ -94,9 +99,9 @@ export function decodeGrpc(u: any, seenMs: number): Decoded | null {
   const t = u.transaction?.transaction;
   if (!t?.meta || t.meta.err) return null;
   const msg = t.transaction.message;
-  const keys = [...msg.accountKeys, ...(t.meta.loadedWritableAddresses || []), ...(t.meta.loadedReadonlyAddresses || [])].map((k: Uint8Array) => bs58.encode(k));
+  const keys = [...msg.accountKeys, ...(t.meta.loadedWritableAddresses || []), ...(t.meta.loadedReadonlyAddresses || [])].map(b58bytes);
   const inner = (t.meta.innerInstructions || []).flatMap((g: any) => g.instructions);
-  return decode({ sig: bs58.encode(t.signature), slot: Number(u.transaction.slot), seenMs, keys, logs: t.meta.logMessages || [], inner });
+  return decode({ sig: b58bytes(t.signature), slot: Number(u.transaction.slot), seenMs, keys, logs: t.meta.logMessages || [], inner });
 }
 
 /** Decode CreateEvents out of a logs notification (Helius websocket). Logs only: no inner instructions there. */
