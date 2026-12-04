@@ -88,7 +88,10 @@ export const getHub = db.prepare(`SELECT is_hub, checked_ms FROM hubs WHERE fund
 export const setHub = db.prepare(`INSERT INTO hubs (funder, is_hub, checked_ms) VALUES (?, ?, ?)
   ON CONFLICT(funder) DO UPDATE SET is_hub = excluded.is_hub, checked_ms = excluded.checked_ms`);
 /** How many distinct coins a funder's wallets bought early in (the disperser test). */
-export const funderCoins = db.prepare(`SELECT COUNT(DISTINCT e.mint) AS n FROM early_buyers e JOIN wallets w ON w.wallet = e.wallet WHERE w.funder = ?`);
+// 12-03: counts at most `?` coins. The full COUNT(DISTINCT) took 0.5–1.1 s for an exchange-sized funder (28–50k coins), once
+// per early buyer per check, on assay's only thread; isDisperser only asks "at least disperserCoins?", so stop there (~1 ms).
+export const funderCoins = db.prepare(`SELECT COUNT(*) AS n FROM (SELECT DISTINCT e.mint FROM early_buyers e JOIN wallets w ON w.wallet = e.wallet
+  WHERE w.funder = ? LIMIT ?)`);
 export const creatorLaunches = db.prepare(`SELECT COUNT(*) AS n FROM launches WHERE (creator = ? OR signer = ?) AND seen_ms > ? AND mint != ?`);
 export const sameUri = db.prepare(`SELECT mint FROM launches WHERE uri = ? AND mint != ? LIMIT 1`);
 export const sameImage = db.prepare(`SELECT mint FROM launches WHERE image_sha = ? AND mint != ? ORDER BY seen_ms LIMIT 1`);

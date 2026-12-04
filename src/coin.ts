@@ -53,7 +53,7 @@ export function isHub(funder: string): Promise<boolean> {
 }
 
 export function isDisperser(funder: string): boolean {
-  return ((funderCoins.get(funder) as any)?.n ?? 0) >= cfg.disperserCoins;
+  return ((funderCoins.get(funder, cfg.disperserCoins) as any)?.n ?? 0) >= cfg.disperserCoins;
 }
 
 // ── the coin ────────────────────────────────────────────────────────────────────────────────────────────────────────
