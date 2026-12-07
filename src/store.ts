@@ -25,7 +25,7 @@ CREATE INDEX IF NOT EXISTS launches_sym_n ON launches(sym_n, seen_ms);
 CREATE INDEX IF NOT EXISTS launches_name_n ON launches(name_n, seen_ms);
 CREATE INDEX IF NOT EXISTS launches_creator ON launches(creator, seen_ms);
 -- 12-03: creatorLaunches asks (creator = ? OR signer = ?); with no signer index SQLite scanned all 1.2M launches, 40.9 s a
--- call on the box, once per judged coin, on assay's only thread. That stall tripped the 30 s stream watchdog, lost launches
+-- call on the server, once per judged coin, on assay's only thread. That stall tripped the 30 s stream watchdog, lost launches
 -- on the replay and backed the stream up into memory until the heap ran out (the daily crash). Built once at startup.
 CREATE INDEX IF NOT EXISTS launches_signer ON launches(signer, seen_ms);
 CREATE INDEX IF NOT EXISTS launches_uri ON launches(uri);
@@ -109,8 +109,8 @@ export const bumpPostEvents = db.prepare(`UPDATE posts SET events = events + 1 W
 export const insTimeline = db.prepare(`INSERT INTO timeline VALUES (?,?,?,?,?,?)`);
 export const insGap = db.prepare(`INSERT INTO gaps VALUES (?,?,?,?)`);
 export const insMetric = db.prepare(`INSERT INTO metrics VALUES (?,?)`);
-// 12-03: the hourly prune was one `DELETE … WHERE seen_ms < ?` with no seen_ms index: a scan of ~11M rows on a network
-// Volume, synchronous on assay's only thread. Rows go in insert order, so rowid order is time order: find the first row
+// 12-03: the hourly prune was one `DELETE … WHERE seen_ms < ?` with no seen_ms index: a scan of ~11M rows on network
+// storage, synchronous on assay's only thread. Rows go in insert order, so rowid order is time order: find the first row
 // to keep (a short scan from the oldest end), then delete below it in small chunks with the stream served in between.
 export const firstKeptTrade = db.prepare(`SELECT rowid AS id FROM trades WHERE seen_ms >= ? ORDER BY rowid LIMIT 1`);
 export const pruneTradesChunk = db.prepare(`DELETE FROM trades WHERE rowid IN (SELECT rowid FROM trades WHERE rowid < ? ORDER BY rowid LIMIT ?)`);

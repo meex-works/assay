@@ -128,7 +128,7 @@ minutes.
 
 | symptom | cause | fix |
 |---|---|---|
-| `/api/...` returns 502 "the box is unreachable" | the tunnel or `assay-api` isn't running, or `API_ORIGIN` is wrong | `systemctl status cloudflared assay-api`; check the hostname |
+| `/api/...` returns 502 "the API is unreachable" | the tunnel or `assay-api` isn't running, or `API_ORIGIN` is wrong | `systemctl status cloudflared assay-api`; check the hostname |
 | `/api/...` returns 401 | the Worker's `API_KEY` doesn't match `.env` on the server | `npx wrangler secret put API_KEY` again |
 | pages load but no security headers | `run_worker_first = true` missing from `[assets]` | keep it: without it, Cloudflare serves files without running the Worker |
 | the dot stays "feed paused" | the silent run isn't writing | `journalctl -u assay-silent -n 50` |

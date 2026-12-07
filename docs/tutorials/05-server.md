@@ -7,8 +7,8 @@
 **You'll end up with:** assay running around the clock on a Linux server, restarting itself after a crash or a
 reboot, with logs you can read and a way to update it.
 
-**What size of server:** 2 CPUs, 2–4 GB of RAM and 20 GB of disk are plenty (Assay Office runs on a 2-CPU, 3 GB
-machine using about 250 MB of RAM). Any provider works; the examples use Ubuntu or Debian.
+**What size of server:** 2 CPUs and 2–4 GB of RAM. Disk grows with `keep_trades_days` in the config (pump.fun runs
+to millions of trades a day), so leave room and keep an eye on it. Any provider works; the examples use Ubuntu or Debian.
 
 ---
 
@@ -120,7 +120,7 @@ sudo systemctl disable assay-silent    # and not at boot either
 
 ## Using the macOS Keychain instead of `.env`
 
-assay also reads keys from the macOS Keychain, which is how Assay Office's own Mac stores them. On Linux there's no
+assay also reads keys from the macOS Keychain. On Linux there's no
 Keychain, but a small stand-in script named `security` can read `~/.secrets/<service>.<account>` files instead (see
 the table at the end of [Tutorial 2](02-keys.md)). `.env` is simpler; use it unless you already have the stand-in.
 

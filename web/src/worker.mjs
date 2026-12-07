@@ -1,5 +1,5 @@
-// assay.meex.work: the static front end, plus /api/* proxied to the box's read-only API (through the Cloudflare tunnel)
-// with the shared key and a few seconds of edge cache, so the box never sees viewer traffic directly.
+// assay.meex.work: the static front end, plus /api/* proxied to the read-only API (through a Cloudflare Tunnel)
+// with the shared key and a few seconds of edge cache, so the server never sees viewer traffic directly.
 import { hygiene, securityTxt } from "./hygiene.mjs";
 
 // Your site and your API, from wrangler.toml [vars]: SITE_ORIGIN, API_ORIGIN.
@@ -34,7 +34,7 @@ async function proxy(req, env, ctx, path) {
   let res = await cache.match(key);
   if (res) return res;
   const up = await fetch(`${env.API_ORIGIN}${path}${new URL(req.url).search}`, { headers: { "x-assay-key": env.API_KEY } }).catch(() => null);
-  if (!up) return Response.json({ error: "the box is unreachable" }, { status: 502, headers: { "cache-control": "no-store" } });
+  if (!up) return Response.json({ error: "the API is unreachable" }, { status: 502, headers: { "cache-control": "no-store" } });
   // read-only public data: any origin may read it (the overlay runs on pump.fun's pages)
   res = new Response(up.body, { status: up.status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": `public, max-age=${ttl}`, "access-control-allow-origin": "*" } });
   if (up.ok) ctx.waitUntil(cache.put(key, res.clone()));

@@ -1,5 +1,5 @@
 // Read-only JSON over the silent run's database, for the front end at assay.meex.work. A separate process from the run,
-// so a busy site can never slow the poster. Listens on 127.0.0.1 only; reached through the box's Cloudflare tunnel by
+// so a busy site can never slow the poster. Listens on 127.0.0.1 only; reached through a Cloudflare Tunnel by
 // the site's Worker, which sends a shared key and caches every response for a few seconds.
 //
 //   node src/api.ts            (systemd: assay-api)

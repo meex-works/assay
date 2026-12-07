@@ -18,7 +18,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // and retrying the same slot would never connect.
 const TOO_OLD = /out_of_range|not available|from.?slot/i;
 
-// 11-26 (Chainstack support, ticket 24462): destroy()/end() only close OUR side, so the server kept the subscription,
+// 11-26 (confirmed with the provider's support): destroy()/end() only close OUR side, so the server kept the subscription,
 // and one of the plan's two stream slots, for ~40 s after each drop ("8 RESOURCE_EXHAUSTED: Concurrent Yellowstone
 // Geyser stream limit reached" on the reconnect). cancel() ends it server-side; our own cancel echoes back as CANCELLED,
 // which is a normal stop, not an error.

@@ -15,8 +15,8 @@ import { rpcStats } from "./rpc.ts";
 import { priceStats } from "./price.ts";
 import { db, firstKeptTrade, insCheck, insGap, insMetric, insPost, pruneTradesChunk, saveLaunch, saveTrade, setMeta, tx } from "./store.ts";
 
-// 12-03: SQLite's default cache is 2 MB; against a 20 GB database on a network Volume nearly every index write was a disk
-// read on the only thread. 128 MB keeps the hot index pages in memory (inside the unit's 1200M; the API process keeps its own).
+// 12-03: SQLite's default cache is 2 MB; against a large database on network storage nearly every index write was a disk
+// read on the only thread. 128 MB keeps the hot index pages in memory (inside the service's memory limit; the API process keeps its own).
 db.exec("PRAGMA cache_size = -131072");
 import { onTrade, startWatch, tick, watches } from "./tape.ts";
 import * as tg from "./telegram.ts";
