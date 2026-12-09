@@ -69,6 +69,10 @@ export async function runGrpc(onTx: (d: Decoded) => void): Promise<never> {
       attempt = 0;
       await done;
       clearInterval(ping); clearInterval(watchdog);
+      // a silent stream may sit on a dead connection (a NAT or load balancer dropped it without a word, and the channel
+      // has no keepalive): replace the channel, or every reconnect rides the same dead socket until the kernel gives up
+      // (~15 min on Linux). dropClient closes the old one, so nothing is stranded (lite review 12-09)
+      if ((stopping as string | null) === "quiet") dropClient();
     } catch (e) {
       console.error(`[grpc] connect failed: ${(e as Error).message.slice(0, 160)}`);
       if (TOO_OLD.test((e as Error).message)) replay = false;

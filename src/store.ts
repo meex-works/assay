@@ -7,6 +7,7 @@ import type { Launch, Trade } from "./pump.ts";
 
 import { dirname } from "node:path";
 import { mod } from "./config.ts";
+import { PRUNE_CHUNK_SQL, TRADE_AT_SQL, TRADE_BOUNDS_SQL } from "./prune.ts";
 
 mkdirSync(dirname(mod.dbPath), { recursive: true });
 export const db = new DatabaseSync(mod.dbPath);
@@ -111,9 +112,11 @@ export const insGap = db.prepare(`INSERT INTO gaps VALUES (?,?,?,?)`);
 export const insMetric = db.prepare(`INSERT INTO metrics VALUES (?,?)`);
 // 12-03: the hourly prune was one `DELETE … WHERE seen_ms < ?` with no seen_ms index: a scan of ~11M rows on network
 // storage, synchronous on assay's only thread. Rows go in insert order, so rowid order is time order: find the first row
-// to keep (a short scan from the oldest end), then delete below it in small chunks with the stream served in between.
-export const firstKeptTrade = db.prepare(`SELECT rowid AS id FROM trades WHERE seen_ms >= ? ORDER BY rowid LIMIT 1`);
-export const pruneTradesChunk = db.prepare(`DELETE FROM trades WHERE rowid IN (SELECT rowid FROM trades WHERE rowid < ? ORDER BY rowid LIMIT ?)`);
+// to keep (12-09: a binary search over rowid, src/prune.ts), then delete below it in small chunks with the stream served
+// in between.
+export const tradeBounds = db.prepare(TRADE_BOUNDS_SQL);   // the SQL and why it's shaped so: src/prune.ts
+export const tradeAt = db.prepare(TRADE_AT_SQL);
+export const pruneTradesChunk = db.prepare(PRUNE_CHUNK_SQL);
 
 /** Run fn inside one transaction (the trade stream writes in batches). */
 export function tx<T>(fn: () => T): T {

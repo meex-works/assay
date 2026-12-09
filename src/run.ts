@@ -13,7 +13,8 @@ import { KNOWN, type Decoded, type Launch } from "./pump.ts";
 import { evaluate, postText } from "./pure.ts";
 import { rpcStats } from "./rpc.ts";
 import { priceStats } from "./price.ts";
-import { db, firstKeptTrade, insCheck, insGap, insMetric, insPost, pruneTradesChunk, saveLaunch, saveTrade, setMeta, tx } from "./store.ts";
+import { db, insCheck, insGap, insMetric, insPost, pruneTradesChunk, saveLaunch, saveTrade, setMeta, tradeAt, tradeBounds, tx } from "./store.ts";
+import { firstKeep } from "./prune.ts";
 
 // 12-03: SQLite's default cache is 2 MB; against a large database on network storage nearly every index write was a disk
 // read on the only thread. 128 MB keeps the hot index pages in memory (inside the service's memory limit; the API process keeps its own).
@@ -120,10 +121,11 @@ async function pruneTrades() {
   if (pruning) return;
   pruning = true;
   try {
-    const keep = firstKeptTrade.get(Date.now() - mod.keepTradesDays * 86_400_000) as { id: number } | undefined;
-    if (!keep) return;   // nothing old enough (or no trades at all)
+    const keep = firstKeep(tradeBounds.get() as { lo: number | null; hi: number | null } | undefined,
+      (x) => tradeAt.get(x) as { id: number; seen: number } | undefined, Date.now() - mod.keepTradesDays * 86_400_000);
+    if (keep == null) return;   // no trades at all
     // 2,000 rows a chunk, then back to the event loop: the stream keeps flowing while an hour's ~150k old rows go
-    while (Number(pruneTradesChunk.run(keep.id, 2_000).changes) > 0) await new Promise((r) => setTimeout(r, 0));
+    while (Number(pruneTradesChunk.run(keep, 2_000).changes) > 0) await new Promise((r) => setTimeout(r, 0));
   } catch (e) { console.error(`[prune] ${(e as Error).message}`); }
   finally { pruning = false; }
 }
