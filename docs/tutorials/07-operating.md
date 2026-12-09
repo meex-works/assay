@@ -115,5 +115,5 @@ See [costs](../costs.md) for the measurements and the provider comparison.
 
 ## Feedback
 
-Disagree with a rule or finding? Let's chat: [X](https://x.com/meexworks) · [Telegram](https://t.me/meex_the_dev) ·
+Disagree with a rule or finding? Let's chat: [X](https://x.com/meexworks) · [Telegram](https://t.me/meexworks) ·
 or open an issue on the repo.

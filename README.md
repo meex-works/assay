@@ -441,7 +441,7 @@ stays expensive. [Signals →](docs/signals.md) · [How it gets gamed →](docs/
 
 ## Feedback
 
-Disagree with a rule or finding? Let's chat: [X](https://x.com/meexworks) · [Telegram](https://t.me/meex_the_dev) ·
+Disagree with a rule or finding? Let's chat: [X](https://x.com/meexworks) · [Telegram](https://t.me/meexworks) ·
 or open an issue.
 
 ## Brand and license

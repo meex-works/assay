@@ -15,4 +15,4 @@ Step by step, in order. Each one says what you'll end up with, and ends with a c
 Video walkthroughs of tutorials 1, 3, 5 and 6: [assay.meex.work/tutorials](https://assay.meex.work/tutorials).
 
 Stuck? `npm run doctor` checks everything the enabled modules need and prints the fix for each problem. Still stuck,
-or disagree with a rule? [X](https://x.com/meexworks) · [Telegram](https://t.me/meex_the_dev).
+or disagree with a rule? [X](https://x.com/meexworks) · [Telegram](https://t.me/meexworks).

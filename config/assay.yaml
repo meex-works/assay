@@ -68,7 +68,7 @@ api:
 feedback:
   text: "Disagree with a rule or finding? Let's chat"
   x: https://x.com/meexworks
-  telegram: https://t.me/meex_the_dev
+  telegram: https://t.me/meexworks
 
 # Providers. Keys are never in this file: see .env.example.
 providers:
