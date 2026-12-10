@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { secret } from "./keys.ts";
 import { mod } from "./config.ts";
+import { Q } from "./queries.ts";
 
 const PORT = Number(process.env.PORT ?? mod.api.port);
 const KEY = secret("api");
@@ -19,20 +20,20 @@ const parse = (s: string | null) => { try { return s ? JSON.parse(s) : null; } c
 
 function summary() {
   const since = Date.now() - 86_400_000;
-  const start = one(`SELECT MIN(seen_ms) t FROM launches`)?.t ?? null;
-  const l = one(`SELECT COUNT(*) n, SUM(grpc_ms IS NOT NULL AND helius_ms IS NOT NULL) both FROM launches WHERE seen_ms > ?`, since);
-  const lead = all(`SELECT helius_ms - grpc_ms d FROM launches WHERE seen_ms > ? AND grpc_ms IS NOT NULL AND helius_ms IS NOT NULL`, since).map((r) => r.d);
-  const gaps = Object.fromEntries(all(`SELECT kind, COUNT(*) n FROM gaps WHERE at_ms > ? GROUP BY kind`, since).map((g) => [g.kind, g.n]));
-  const j = one(`SELECT COUNT(*) n, SUM(result_json LIKE '%"dead":true%') dead, SUM(pure) pure FROM checks WHERE stage = 't30' AND at_ms > ?`, since);
-  const fails = all(`SELECT j.value ->> 'check' c, COUNT(*) n FROM checks, json_each(checks.result_json, '$.checks') j
-    WHERE checks.at_ms > ? AND j.value ->> 'result' = 'fail' GROUP BY c ORDER BY n DESC LIMIT 8`, since);
+  const start = one(Q.firstLaunch)?.t ?? null;
+  const l = one(Q.launches24h, since);
+  const lead = all(Q.lead24h, since).map((r) => r.d);
+  const gaps = Object.fromEntries(all(Q.gaps24h, since).map((g) => [g.kind, g.n]));
+  const j = one(Q.judged24h, since);
+  const fails = all(Q.fails24h, since);
   const watched = (posted: boolean) => {
-    const rows = all(`SELECT p.broke_ms, l.seen_ms FROM posts p JOIN launches l USING (mint) WHERE p.posted_ms > ? AND p.state != 'capped' AND (p.channel_msg IS ${posted ? "NOT " : ""}NULL)`, since);
+    const rows = all(posted ? Q.watchedPosted : Q.watchedControl, since);
     return { n: rows.length, broke: rows.filter((r) => r.broke_ms).length, broke5: rows.filter((r) => r.broke_ms && r.broke_ms - r.seen_ms <= 300_000).length };
   };
-  const lat = all(`SELECT latency_ms l FROM timeline WHERE posted = 1 AND kind IN ('late_bundle', 'dev_sold') AND at_ms > ?`, since).map((r) => r.l);
-  const m = parse(one(`SELECT json FROM metrics ORDER BY at_ms DESC LIMIT 1`)?.json ?? null);
-  const lastMetric = one(`SELECT at_ms FROM metrics ORDER BY at_ms DESC LIMIT 1`)?.at_ms ?? null;
+  const lat = all(Q.editLatency24h, since).map((r) => r.l);
+  const lm = one(Q.lastMetric);
+  const m = parse(lm?.json ?? null);
+  const lastMetric = lm?.at_ms ?? null;
   return {
     now: Date.now(), runningSince: start, window: "24h",
     launches: l.n, bothFeeds: l.n ? l.both / l.n : null, gaps, leadMs: med(lead),
@@ -44,8 +45,7 @@ function summary() {
 }
 
 function tape(limit: number) {
-  return all(`SELECT c.mint, c.at_ms, c.pure, c.result_json, l.symbol, l.name, l.seen_ms, l.mayhem FROM checks c JOIN launches l USING (mint)
-    WHERE c.stage = 't30' ORDER BY c.at_ms DESC LIMIT ?`, limit).map((r) => {
+  return all(Q.tape, limit).map((r) => {
     const v = parse(r.result_json) ?? {};
     const fails = (v.checks ?? []).filter((x: any) => x.result === "fail").map((x: any) => ({ check: x.check, fact: x.fact }));
     return { mint: r.mint, symbol: r.symbol, name: r.name, at: r.at_ms, launched: r.seen_ms, mayhem: !!r.mayhem,
@@ -56,12 +56,11 @@ function tape(limit: number) {
 }
 
 function timelineOf(mint: string) {
-  return all(`SELECT at_ms, kind, text FROM timeline WHERE mint = ? ORDER BY at_ms`, mint);
+  return all(Q.timelineOf, mint);
 }
 
 function posts(limit: number) {
-  return all(`SELECT p.mint, p.posted_ms, p.channel_msg, p.state, p.broke_ms, p.broke_reason, p.events, l.symbol, l.name, l.seen_ms
-    FROM posts p JOIN launches l USING (mint) WHERE p.state != 'capped' ORDER BY p.posted_ms DESC LIMIT ?`, limit).map((p) => ({
+  return all(Q.posts, limit).map((p) => ({
     mint: p.mint, symbol: p.symbol, name: p.name, launched: p.seen_ms, posted: p.posted_ms, channelMsg: p.channel_msg,
     kind: p.channel_msg ? "posted" : "control", state: p.state === "broken" || p.state === "dead" ? p.state : "pure", broke: p.broke_ms, reason: p.broke_reason,
     timeline: timelineOf(p.mint),
@@ -69,11 +68,11 @@ function posts(limit: number) {
 }
 
 function coin(mint: string) {
-  const l = one(`SELECT mint, sig, slot, seen_ms, creator, signer, name, symbol, uri, quote_mint, mayhem, holder_reward, creator_fee_bps, depth, meta_json FROM launches WHERE mint = ?`, mint);
+  const l = one(Q.coinLaunch, mint);
   if (!l) return null;
-  const c = one(`SELECT at_ms, pure, result_json FROM checks WHERE mint = ? ORDER BY at_ms DESC LIMIT 1`, mint);
-  const p = one(`SELECT posted_ms, channel_msg, text, state, broke_ms, broke_reason FROM posts WHERE mint = ?`, mint);
-  const early = one(`SELECT COUNT(*) n FROM early_buyers WHERE mint = ?`, mint).n;
+  const c = one(Q.latestCheck, mint);
+  const p = one(Q.postOf, mint);
+  const early = one(Q.earlyBuyers, mint).n;
   return {
     launch: { ...l, meta_json: undefined, meta: parse(l.meta_json), mayhem: !!l.mayhem, holder_reward: !!l.holder_reward },
     check: c ? { at: c.at_ms, pure: !!c.pure, ...parse(c.result_json) } : null,
@@ -89,10 +88,10 @@ function coin(mint: string) {
 function batch(mints: string[]) {
   const out: Record<string, unknown> = {};
   for (const m of mints) {
-    const l = one(`SELECT symbol, seen_ms FROM launches WHERE mint = ?`, m);
+    const l = one(Q.batchLaunch, m);
     if (!l) continue;
-    const c = one(`SELECT at_ms, pure, result_json FROM checks WHERE mint = ? ORDER BY at_ms DESC LIMIT 1`, m);
-    const p = one(`SELECT channel_msg, state, broke_ms, broke_reason FROM posts WHERE mint = ?`, m);
+    const c = one(Q.latestCheck, m);
+    const p = one(Q.batchPost, m);
     const v = c ? parse(c.result_json) ?? {} : null;
     const fail = v?.checks?.find((x: any) => x.result === "fail");
     out[m] = {
