@@ -8,7 +8,9 @@ import { DatabaseSync } from "node:sqlite";
 import { SCHEMA } from "../src/schema.ts";
 import { Q } from "../src/queries.ts";
 
-const BIG = /^SCAN (launches|checks|gaps|metrics|early_buyers|wallets|trades|c|l)\b/;   // tables of 50k to 52M rows
+// Any scan except the two small tables (posts ~200 rows, aliased p; timeline ~500) and json_each over one row's JSON,
+// so a new alias (FROM checks ck) still counts.
+const BIG = /^SCAN (?!(posts|p|timeline)\b)\w+(?! VIRTUAL TABLE)\b/;
 /** Walked newest-first under a LIMIT: a scan in index order that stops after a few rows. */
 const ORDERED: Record<string, string> = { tape: "checks_at", lastMetric: "metrics_at" };
 
@@ -40,7 +42,7 @@ test("the queries that ran for minutes now read an index", () => {
   uses("firstLaunch", "launches_seen");
   uses("launches24h", "COVERING INDEX launches_seen (seen_ms>?)");   // the feed counts come from the index alone
   uses("lead24h", "COVERING INDEX launches_seen (seen_ms>?)");
-  uses("gaps24h", "gaps_at (at_ms>?)");
+  uses("gaps24h", "COVERING INDEX gaps_at (at_ms>?)");
   uses("judged24h", "checks_at (at_ms>?)");
   uses("fails24h", "checks_at (at_ms>?)");
   uses("latestCheck", "checks_mint (mint=?)");                         // coin pages, and the overlay's batch once per mint

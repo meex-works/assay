@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS metrics ( at_ms INTEGER, json TEXT );
 CREATE INDEX IF NOT EXISTS launches_seen ON launches(seen_ms, grpc_ms, helius_ms);
 CREATE INDEX IF NOT EXISTS checks_mint ON checks(mint, at_ms);
 CREATE INDEX IF NOT EXISTS checks_at ON checks(at_ms);
-CREATE INDEX IF NOT EXISTS gaps_at ON gaps(at_ms);
+CREATE INDEX IF NOT EXISTS gaps_at ON gaps(at_ms, kind);
 CREATE INDEX IF NOT EXISTS metrics_at ON metrics(at_ms);
 CREATE INDEX IF NOT EXISTS timeline_mint ON timeline(mint, at_ms);
 `;
