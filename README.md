@@ -278,10 +278,14 @@ answer cached at the edge for a few seconds. Times are Unix milliseconds (UTC). 
 | endpoint | returns | cached |
 |---|---|---|
 | `/api/coin/<mint>` | one coin: the launch, the checklist at 0:30 with the fact behind each line, the post as sent and its state, the timeline | 10 s |
-| `/api/batch?mints=a,b,…` | up to 100 mints at once, compact: `verdict` (`pure`, `impure`, `not_alive`, `dead`, `pending`), the reason, and the post's state. A mint that's missing wasn't seen; it never means pure | 10 s |
-| `/api/posts?limit=50` | posted and comparison-set coins, newest first, each with its timeline (`limit` 1–200) | 5 s |
+| `/api/batch?mints=a,b,…` | up to 100 mints at once, compact: `verdict` (`pure`, `impure`, `not_alive`, `dead`, `pending`), the reason, the post's `kind` and state, and `copyOf`: the earliest launch with the same picture (`mint`, `symbol`, `at`) when that's another coin, the earliest assay has seen (since 4 Nov 2026), else `null`. A mint that's missing wasn't seen; it never means pure | 10 s |
+| `/api/posts?limit=50` | every watched coin, newest first, each with its timeline (`limit` 1–200) | 5 s |
 | `/api/tape?limit=50` | every coin judged at 0:30, newest first, with the checks it failed (`limit` 1–200) | 5 s |
 | `/api/summary` | the last 24 hours: launches, the share both feeds saw, judged, dead, pure, why coins fail, posted against comparison-set breaks, median edit time | 15 s |
+
+A post's `kind` is `posted` (it reached the channel), `control` (held back for the comparison, picked by the first byte
+of the mint's SHA-256, as the run picks it), `capped` (the hourly limit) or `unposted` (not held back and never sent).
+Only `posted` and `control` are compared, in the summary and on the scorecard.
 
 A judged coin's check also carries `mcUsd`, the market cap the dead rule read at 0:30. A coin also carries `copies`
 (every launch on record with the same picture: the first one, how many, by how many creators, and launches per UTC day;

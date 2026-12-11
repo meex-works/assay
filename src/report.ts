@@ -3,6 +3,7 @@
 //   node src/report.ts --posts    plus every post, its state and its timeline
 import { DatabaseSync } from "node:sqlite";
 import { mod } from "./config.ts";
+import { kindOf } from "./group.ts";
 
 const db = new DatabaseSync(mod.dbPath, { readOnly: true });
 const one = (sql: string, ...a: any[]) => db.prepare(sql).get(...a) as any;
@@ -19,7 +20,9 @@ const fails = all(`SELECT j.value ->> 'check' c, COUNT(*) n FROM checks, json_ea
   WHERE j.value ->> 'result' = 'fail' GROUP BY c ORDER BY n DESC`);
 const posts = all(`SELECT state, COUNT(*) n FROM posts GROUP BY state`);
 const broke = all(`SELECT p.mint, p.posted_ms, p.broke_ms, p.broke_reason, l.seen_ms FROM posts p JOIN launches l USING (mint) WHERE p.broke_ms IS NOT NULL`);
-const byState = (s: string) => all(`SELECT p.mint, p.broke_ms, l.seen_ms FROM posts p JOIN launches l USING (mint) WHERE p.state = ? OR (p.state = 'broken' AND p.channel_msg ${s === "control" ? "IS NULL" : "IS NOT NULL"})`, s);
+// posted and held back by the mint hash, as the run picked them (src/group.ts), whatever the post's state is now
+const watched = all(`SELECT p.mint, p.channel_msg, p.state, p.broke_ms, l.seen_ms FROM posts p JOIN launches l USING (mint)`)
+  .map((p) => ({ ...p, kind: kindOf(p, mod.controlShare) }));
 const lat = all(`SELECT latency_ms l FROM timeline WHERE kind IN ('late_bundle','dev_sold') AND posted = 1 ORDER BY l`);
 const med = (a: number[]) => (a.length ? a[Math.floor((a.length - 1) / 2)] : null);
 const m = one(`SELECT json FROM metrics ORDER BY at_ms DESC LIMIT 1`);
@@ -30,11 +33,13 @@ console.log(`gRPC lead       median ${med(lead.map((x) => x.d))} ms over Helius`
 console.log(`judged at 30 s  ${judged.n} · dead (<3 outside buyers) ${judged.dead} · pure + alive ${judged.pure} (${pct(judged.pure, judged.n - judged.dead)} of live coins)`);
 console.log(`failed checks   ${fails.map((f) => `${f.c} ${f.n}`).join(" · ")}`);
 console.log(`posts           ${posts.map((p) => `${p.state} ${p.n}`).join(" · ")}`);
-for (const [label, rows] of [["posted", byState("pure")], ["control", byState("control")]] as const) {
+for (const label of ["posted", "control"] as const) {
+  const rows = watched.filter((p) => p.kind === label);
   const b = rows.filter((r) => r.broke_ms);
   const fast = b.filter((r) => r.broke_ms - r.seen_ms <= 5 * 60_000);
   console.log(`  ${label.padEnd(8)}      ${rows.length} watched · broke ${pct(b.length, rows.length)} · broke within 5:00 ${pct(fast.length, rows.length)}`);
 }
+console.log(`  neither       ${watched.filter((p) => p.kind !== "posted" && p.kind !== "control").length} watched (capped by the hourly limit, or posting off)`);
 console.log(`break reasons   ${Object.entries(broke.reduce((a: Record<string, number>, r) => { const k = r.broke_reason.split(":")[0].replace(/\d+(\.\d+)?%?/g, "N").replace(/\.$/, ""); a[k] = (a[k] ?? 0) + 1; return a; }, {})).map(([k, n]) => `${k} ×${n}`).join(" · ") || "none"}`);
 console.log(`edit latency    median ${med(lat.map((x) => x.l))} ms from the triggering trade (n=${lat.length})`);
 if (m) { const j = JSON.parse(m.json); console.log(`last metrics    rpc ${j.rpc.calls} calls (429 ${j.rpc.throttled}) · funder lookups ${j.funding.lookups} · meta ${j.meta?.ok}/${(j.meta?.ok ?? 0) + (j.meta?.failed ?? 0)} · ${j.rssMb} MB · grpc reconnects ${j.feeds.grpc.reconnects}`); }

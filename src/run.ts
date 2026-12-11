@@ -4,7 +4,6 @@
 //   npm run silent                     everything config/assay.yaml switches on
 //   npm run silent -- --dry            prints posts, edits and comments instead of sending them
 //   npm run silent -- --set feeds.websocket=false --set checks.links=false     any setting, for this run only
-import { createHash } from "node:crypto";
 import { cfg, mod } from "./config.ts";
 import { Coin, fundMemory, fundStats, fundingOf } from "./coin.ts";
 import { cancelGrpc, feedStats, runGrpc, runWebsocket } from "./feeds.ts";
@@ -15,6 +14,7 @@ import { rpcStats } from "./rpc.ts";
 import { priceStats } from "./price.ts";
 import { db, insCheck, insGap, insMetric, insPost, pruneTradesChunk, saveLaunch, saveTrade, setMeta, tradeAt, tradeBounds, tx } from "./store.ts";
 import { firstKeep } from "./prune.ts";
+import { isControl as isControlBy } from "./group.ts";
 
 // 12-03: SQLite's default cache is 2 MB; against a large database on network storage nearly every index write was a disk
 // read on the only thread. 128 MB keeps the hot index pages in memory (inside the service's memory limit; the API process keeps its own).
@@ -26,7 +26,7 @@ const coins = new Map<string, Coin>();
 const stats = { deadMc: 0, launches: 0, grpcLaunches: 0, heliusLaunches: 0, evaluated: 0, dead: 0, pure: 0, alive: 0, posted: 0, control: 0, capped: 0 };
 const postTimes: number[] = [];
 const CONTROL_SHARE = mod.controlShare;   // this share of pure coins is watched but not posted: the comparison set for H7
-const isControl = (mint: string) => createHash("sha256").update(mint).digest()[0] < 256 * CONTROL_SHARE;
+const isControl = (mint: string) => isControlBy(mint, CONTROL_SHARE);   // the same pick the site and the scorecard use
 
 // ── launches ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 const seenBy = new Map<string, { grpc?: number; helius?: number }>();

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The data · Assay Office</title>
+<meta name="description" content="Every pump.fun coin assay judged at 0:30, one row each: monthly CSV files, free under CC BY 4.0. No wallet addresses.">
+<link rel="canonical" href="https://assayoffice.xyz/data">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://assayoffice.xyz/data">
+<meta property="og:title" content="The data · Assay Office">
+<meta property="og:description" content="Every pump.fun coin assay judged at 0:30, one row each: monthly CSV files, free under CC BY 4.0. No wallet addresses.">
+<meta property="og:image" content="https://assayoffice.xyz/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#15181c">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body data-page="data">
+<header class="top"><div class="wrap">
+  <a class="brand" href="/"><img src="/logo-256.png" alt="" width="34" height="34"><b>Assay Office</b></a>
+  <span class="live" id="live" title="Feed status"><i></i><span>connecting</span></span>
+  <button class="menu" type="button" aria-label="Menu" aria-expanded="false" aria-controls="nav"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <nav aria-label="Main" id="nav">
+    <a href="/scorecard">Scorecard</a>
+    <a href="/data" aria-current="page">Data</a>
+    <a href="/#tape">Tape</a>
+    <a href="/overlay">Overlay</a>
+    <a href="/how">How it works</a>
+    <a class="icon" href="https://t.me/assayoffice" aria-label="Telegram"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 4 3 11l6 2 2 6 3-4 5 4z"/></svg></a>
+    <a class="icon" href="https://github.com/meex-works/assay" aria-label="GitHub"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 19c-4 1.5-4-2-6-2.5m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1-.3-3.4 1.3a11.7 11.7 0 0 0-6.2 0C6.6 2.3 5.6 2.6 5.6 2.6a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4.2 9c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2v3.5"/></svg></a>
+  </nav>
+  <form class="search" role="search" data-go><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input name="q" placeholder="Paste a mint" aria-label="Look up a coin by its mint or pump.fun link" autocomplete="off" spellcheck="false"></form>
+</div></header>
+<main class="wrap">
+<article class="prose data-top">
+  <h1>The data</h1>
+  <p>Every coin assay has judged at 0:30, one row each, free to download. One file per month of launches, rebuilt every month from a fresh restore of our backup, with the <a href="/scorecard">scorecard</a> made from the same copy: the rows add up to it, or the build stops.</p>
+
+  <h2>Download</h2>
+  <p class="sub" id="data-built">&nbsp;</p>
+</article>
+<div class="panel data-files">
+  <table class="sc">
+    <thead><tr><th>File</th><th>Launches in</th><th class="num-h">Coins</th><th class="num-h">Size</th></tr></thead>
+    <tbody id="data-rows"><tr><td colspan="4" class="empty">Loading the file list.</td></tr></tbody>
+  </table>
+</div>
+<article class="prose data-rest">
+  <p>Also: <a href="/data/README.md">README.md</a> (every column) and <a href="/data/SHA256SUMS">SHA256SUMS</a>. The files are gzipped CSV, the same columns every month.</p>
+
+  <h2>What's in it</h2>
+  <ul>
+    <li><strong>The coin:</strong> its mint, when we saw it launch, and when the verdict was written.</li>
+    <li><strong>The verdict at 0:30:</strong> dead, pure, not pure, or too few buyers; why a dead coin was dead; and how many buyers it had.</li>
+    <li><strong>Every check:</strong> pass, fail or unknown for each line of the <a href="/how">checklist</a>.</li>
+    <li><strong>Posted or held back:</strong> for pure coins, whether it was posted or held back for the comparison, and how long it took to break, if it did.</li>
+    <li><strong>The outcome:</strong> whether its bonding curve completed, read from the chain for the scorecard, and whether the coin is in the scorecard.</li>
+  </ul>
+
+  <h2>What's left out</h2>
+  <p>No wallet addresses: not the creator's, the signer's, the buyers' or their funders'. No fact text behind each check, no names, tickers or links, and no prices or market caps. A coin's name and ticker are on chain, and on its page here.</p>
+
+  <h2>Licence</h2>
+  <p><a href="https://creativecommons.org/licenses/by/4.0/" rel="noopener">CC BY 4.0</a>. Use it for anything, commercial use included. Credit “Assay Office” and link to this page.</p>
+
+  <h2>Gaps</h2>
+  <p>Our trade feed was down from 9 Nov, 21:00 UTC to 24 Nov, 10:00 UTC, when every coin judged read dead, and for shorter spells since, when almost all did. The <code>dark_hour</code> column marks those hours, and the scorecard leaves coins launched in them out. Stalls too short for an hourly rule are listed in the README: on 11 Dec, from 00:35 to 00:46 UTC, the feed stalled while our first backup ran, and every coin judged then reads dead.</p>
+</article>
+<section class="feedback" aria-label="Feedback">
+  <p>Disagree with a rule or finding? Let's chat.</p>
+  <div class="fb-links">
+    <a class="fb" href="https://x.com/meexworks" rel="noopener">Chat on X</a>
+    <a class="fb" href="https://t.me/meexworks" rel="noopener">Chat on Telegram</a>
+  </div>
+</section>
+</main>
+<footer><div class="wrap">
+  <span class="grow">No prices. Not a recommendation: do your own research. assay reads the chain and the web and never signs a transaction.</span>
+  <a href="/tutorials">Tutorials</a>
+  <a href="https://github.com/meex-works/assay">Source (MIT)</a>
+  <a href="https://github.com/meex-works/assay/blob/main/docs/verified.md">Verified on mainnet</a>
+  <a href="/terms">Terms</a>
+  <a href="/privacy">Privacy</a>
+  <a href="/.well-known/security.txt">security.txt</a>
+  <span>© 2026 SHYGUY LLC</span>
+</div></footer>
+<script src="/app.js" defer></script>
+</body>
+</html>

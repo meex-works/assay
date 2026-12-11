@@ -10,6 +10,7 @@ import { mod } from "./config.ts";
 import { Q } from "./queries.ts";
 import { copies, type Copies, type CopyRow } from "./copies.ts";
 import { outcomes } from "./outcome.ts";
+import { kindOf } from "./group.ts";
 
 const PORT = Number(process.env.PORT ?? mod.api.port);
 const KEY = secret("api");
@@ -28,8 +29,9 @@ function summary() {
   const gaps = Object.fromEntries(all(Q.gaps24h, since).map((g) => [g.kind, g.n]));
   const j = one(Q.judged24h, since);
   const fails = all(Q.fails24h, since);
-  const watched = (posted: boolean) => {
-    const rows = all(posted ? Q.watchedPosted : Q.watchedControl, since);
+  const seen = all(Q.watched24h, since);
+  const watched = (kind: "posted" | "control") => {
+    const rows = seen.filter((r) => kindOf(r, mod.controlShare) === kind);
     return { n: rows.length, broke: rows.filter((r) => r.broke_ms).length, broke5: rows.filter((r) => r.broke_ms && r.broke_ms - r.seen_ms <= 300_000).length };
   };
   const lat = all(Q.editLatency24h, since).map((r) => r.l);
@@ -40,7 +42,7 @@ function summary() {
     now: Date.now(), runningSince: start, window: "24h",
     launches: l.n, bothFeeds: l.n ? l.both / l.n : null, gaps, leadMs: med(lead),
     judged: j.n, dead: j.dead ?? 0, pureAlive: j.pure ?? 0, fails,
-    posted: watched(true), control: watched(false), editLatencyMs: med(lat),
+    posted: watched("posted"), control: watched("control"), editLatencyMs: med(lat),
     feedback: mod.feedback, deadMcUsd: mod.dead.enabled ? mod.dead.mcUsd : null,
     health: { lastMetric, rssMb: m?.rssMb ?? null, grpcReconnects: m?.feeds?.grpc?.reconnects ?? null, metaOk: m?.meta ? m.meta.ok / Math.max(1, m.meta.ok + m.meta.failed) : null },
   };
@@ -51,7 +53,8 @@ function tape(limit: number) {
     const v = parse(r.result_json) ?? {};
     const fails = (v.checks ?? []).filter((x: any) => x.result === "fail").map((x: any) => ({ check: x.check, fact: x.fact }));
     return { mint: r.mint, symbol: r.symbol, name: r.name, at: r.at_ms, launched: r.seen_ms, mayhem: !!r.mayhem,
-      verdict: v.dead ? "dead" : r.pure ? "pure" : fails.length ? "impure" : "not_alive", buyers: v.dead ? v.buyers : null,
+      // impure: a check failed, or the picture couldn't be read ("unchecked isn't pure"); not_alive: pure, too few buyers
+      verdict: v.dead ? "dead" : r.pure ? "pure" : fails.length || v.pure === false ? "impure" : "not_alive", buyers: v.dead ? v.buyers : null,
       deadReason: v.dead ? (v.reason ?? "buyers") : null, mcUsd: v.mcUsd ?? null,
       independent: v.independent ?? null, fails };
   });
@@ -64,7 +67,7 @@ function timelineOf(mint: string) {
 function posts(limit: number) {
   return all(Q.posts, limit).map((p) => ({
     mint: p.mint, symbol: p.symbol, name: p.name, launched: p.seen_ms, posted: p.posted_ms, channelMsg: p.channel_msg,
-    kind: p.channel_msg ? "posted" : "control", state: p.state === "broken" || p.state === "dead" ? p.state : "pure", broke: p.broke_ms, reason: p.broke_reason,
+    kind: kindOf(p, mod.controlShare), state: p.state === "broken" || p.state === "dead" ? p.state : "pure", broke: p.broke_ms, reason: p.broke_reason,
     timeline: timelineOf(p.mint),
   }));
 }
@@ -95,12 +98,30 @@ async function coin(mint: string) {
   return {
     launch: { ...l, meta_json: undefined, image_sha: undefined, meta: parse(l.meta_json), mayhem: !!l.mayhem, holder_reward: !!l.holder_reward },
     check: c ? { at: c.at_ms, pure: !!c.pure, ...parse(c.result_json) } : null,
-    post: p ? { ...p, kind: p.channel_msg ? "posted" : p.state === "capped" ? "capped" : "control" } : null,
+    post: p ? { ...p, kind: kindOf({ ...p, mint }, mod.controlShare) } : null,
     timeline: timelineOf(mint), earlyBuyers: early,
     // null when the picture couldn't be read (no metadata, or the image failed to load)
     copies: l.image_sha ? copiesFor(l.image_sha, mint) : null,
     outcome: await outcomeOf(mint),
   };
+}
+
+// The earliest launch ASSAY has seen with a picture. A picture's hash is written when its metadata has been read, up to
+// ~10 s after the launch (src/meta.ts timeouts), so a launch can still turn out to be earlier for a few seconds; once
+// the first is ten minutes old nothing earlier can arrive, and it's kept until 20,000 newer pictures push it out.
+const firstSeen = new Map<string, { mint: string; symbol: string | null; at: number }>();
+const SETTLED_MS = 10 * 60_000;
+function firstOf(sha: string) {
+  let f = firstSeen.get(sha);
+  if (!f) {
+    const r = one(Q.firstOfImage, sha);
+    if (!r) return null;
+    f = { mint: r.mint, symbol: r.symbol, at: r.seen_ms };
+    if (Date.now() - r.seen_ms < SETTLED_MS) return f;   // too new to keep: read again next time (a few rows at most)
+    if (firstSeen.size >= 20_000) firstSeen.delete(firstSeen.keys().next().value!);
+    firstSeen.set(sha, f);
+  }
+  return f;
 }
 
 /**
@@ -116,11 +137,15 @@ function batch(mints: string[]) {
     const p = one(Q.batchPost, m);
     const v = c ? parse(c.result_json) ?? {} : null;
     const fail = v?.checks?.find((x: any) => x.result === "fail");
+    const first = l.image_sha ? firstOf(l.image_sha) : null;
     out[m] = {
       symbol: l.symbol, launched: l.seen_ms,
-      verdict: !v ? "pending" : v.dead ? "dead" : c.pure ? "pure" : fail ? "impure" : "not_alive",
-      reason: !v ? null : v.dead ? (v.reason === "mc" ? `market cap about $${Math.round(v.mcUsd ?? 0).toLocaleString("en-US")} at 0:30` : `${v.buyers ?? 0} outside ${v.buyers === 1 ? "buyer" : "buyers"} at 0:30`) : fail?.fact ?? null,
-      post: p ? { kind: p.channel_msg ? "posted" : p.state === "capped" ? "capped" : "control", state: p.state === "broken" || p.state === "dead" ? p.state : "pure", reason: p.broke_reason } : null,
+      verdict: !v ? "pending" : v.dead ? "dead" : c.pure ? "pure" : fail || v.pure === false ? "impure" : "not_alive",
+      reason: !v ? null : v.dead ? (v.reason === "mc" ? `market cap about $${Math.round(v.mcUsd ?? 0).toLocaleString("en-US")} at 0:30` : `${v.buyers ?? 0} outside ${v.buyers === 1 ? "buyer" : "buyers"} at 0:30`)
+        : fail?.fact ?? (v.pure === false ? "Its picture and metadata couldn't be read at 0:30, so it couldn't be checked for copies" : null),
+      post: p ? { kind: kindOf({ ...p, mint: m }, mod.controlShare), state: p.state === "broken" || p.state === "dead" ? p.state : "pure", reason: p.broke_reason } : null,
+      // the earliest launch with the same picture, when that's another coin; null for the first, or a picture not read
+      copyOf: first && first.mint !== m ? first : null,
     };
   }
   return out;

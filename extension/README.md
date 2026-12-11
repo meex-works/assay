@@ -8,5 +8,5 @@ npm run extension        # → extension/dist/ (load unpacked) and extension/ass
 ```
 
 - Permissions: `storage` (two settings), host access to `https://assay.meex.work/*`; content script on `https://pump.fun/*`.
-- No background worker, no remote code, no wallet access. The privacy policy is https://assay.meex.work/privacy.
+- No background worker, no remote code, no wallet access. The privacy policy is https://assayoffice.xyz/privacy.
 - Store listings (Chrome Web Store, Firefox Add-ons) are submitted by hand from the zip, registered to SHYGUY LLC.

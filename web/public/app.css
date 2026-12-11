@@ -47,6 +47,8 @@ nav a:hover, nav a[aria-current] { color: var(--ink); }
 .intro h1 em { color: var(--gold); font-style: italic; }
 .intro p { margin: 0; color: var(--ink-2); max-width: 64ch; }
 .notice { font: 12.5px/1.5 var(--mono); color: var(--muted); border-left: 2px solid var(--gold); padding: 2px 0 2px 12px; }
+.gap-note { margin: 14px 0 0; }
+.verdict + .gap-note { margin: -14px 0 28px; }
 
 /* stats */
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin: 28px 0 8px; }
@@ -130,6 +132,8 @@ pre.posttext { margin: 0; padding: 16px; font: 13px/1.55 var(--mono); color: var
 .prose h2 { margin: 34px 0 8px; }
 .prose p, .prose li { color: var(--ink-2); }
 .prose li { margin: 6px 0; }
+.prose.data-top { padding-bottom: 4px; } .prose.data-rest { padding-top: 14px; }
+.data-files { max-width: 70ch; } .data-files .num-h, .data-files td.num { text-align: right; }
 .prose strong { color: var(--ink); font-weight: 600; }
 
 footer { border-top: 1px solid var(--line); padding: 22px 0 40px; color: var(--muted); font-size: 13px; }

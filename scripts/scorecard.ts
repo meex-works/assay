@@ -17,9 +17,10 @@
 import { DatabaseSync } from "node:sqlite";
 import { PublicKey } from "@solana/web3.js";
 import { readFileSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
 import { parse } from "yaml";
 import { PUMP } from "../src/pump.ts";
+import { isControl as isControlBy } from "../src/group.ts";
+import { darkHours, spans } from "../src/dark.ts";
 
 const arg = (k: string, d?: string) => { const i = process.argv.indexOf(`--${k}`); return i >= 0 ? process.argv[i + 1] : d; };
 const DB = arg("db"), OUT = arg("out", "scorecard.json")!, CACHE = arg("cache", "outcomes.db")!, MIN_AGE = Number(arg("min-age-days", "3"));
@@ -44,7 +45,7 @@ if (!Number.isFinite(taken)) {
 }
 const share = Number(parse(readFileSync(CONFIG, "utf8"))?.post?.control_share);
 if (!(share >= 0 && share < 1)) { console.error(`${CONFIG}: post.control_share isn't a share (${share})`); process.exit(2); }
-const isControl = (mint: string) => createHash("sha256").update(mint).digest()[0] < 256 * share;   // = src/run.ts
+const isControl = (mint: string) => isControlBy(mint, share);   // src/group.ts: the pick src/run.ts makes
 
 const cache = new DatabaseSync(CACHE);
 cache.exec(`CREATE TABLE IF NOT EXISTS outcomes (mint TEXT PRIMARY KEY, curve TEXT, state TEXT, read_ms INTEGER)`);   // state: graduated | open | missing
@@ -67,23 +68,10 @@ for (const r of rows) {
   if (j.alive === true) { s.alive++; coins.push({ mint: r.mint, seen: r.seen_ms, hour: h, v: j }); }
   hours.set(h, s);
 }
-// An hour is dark when it saw under 100 launches, or far fewer coins alive than the hours around it (within 3.5 days,
-// among hours that had any). The neighbourhood, not the whole run: the alive share moves with the market, and a long
-// outage (11-10 → 11-23 every coin read dead, the trade feed was down) drags a whole-run median to zero, which flags
-// nothing. An hour with no lit hour near it is dark when it has no coin alive.
+// the dark hours (src/dark.ts: under 100 launches, or far fewer alive than the hours around it)
 const hourList = [...hours].sort((a, b) => a[0] - b[0]);
-const lit = hourList.filter(([, s]) => s.judged >= 100 && s.alive > 0).map(([h, s]) => [h, s.alive / s.judged] as [number, number]);
-const localMedian = (h: number) => {
-  const xs = lit.filter(([t]) => Math.abs(t - h) <= 84 * HOUR).map(([, x]) => x).sort((a, b) => a - b);
-  return xs.length ? xs[xs.length >> 1] : null;
-};
-const dark = new Set(hourList.filter(([h, s]) => {
-  if (s.judged < 100) return true;
-  const m = localMedian(h);
-  return m == null ? s.alive === 0 : s.alive / s.judged < 0.2 * m;
-}).map(([h]) => h));
-const ranges: [number, number][] = [];
-for (const h of [...dark].sort((a, b) => a - b)) { const last = ranges.at(-1); if (last && last[1] === h) last[1] = h + HOUR; else ranges.push([h, h + HOUR]); }
+const dark = darkHours(hours);
+const ranges = spans(dark);
 const pop = coins.filter((c) => !dark.has(c.hour));
 
 // ---- outcomes from the chain (cached)

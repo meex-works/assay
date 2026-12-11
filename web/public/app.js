@@ -154,6 +154,19 @@ const ROWS = [
 const sides = (c) => ({ a: c.compare === "pass" ? c.pass : c.notFailed, f: c.fail, la: c.compare === "pass" ? "passed" : "not failed" });
 const overlap = (x, y) => x && y && x.lo <= y.hi && y.lo <= x.hi;
 const darkSpans = (sc) => sc.darkHoursLeftOut.map(([a, b]) => [Date.parse(a), Date.parse(b)]).sort((x, y) => (y[1] - y[0]) - (x[1] - x[0]));
+// What the last data build knows (/data/manifest.json): its files, and the gaps in our trade feed. Dark hours (down or
+// mostly down) go by launch hour, the scorecard's rule; short stalls the hourly rule can't catch go by when the verdict
+// was written.
+let manP = null;
+const manifest = () => (manP ??= fetch("/data/manifest.json").then((r) => { if (!r.ok) throw new Error(`manifest: ${r.status}`); return r.json(); }).catch((e) => { manP = null; throw e; }));
+const gapsOf = (m) => ({ dark: m.gaps.dark.map(([a, b]) => [Date.parse(a), Date.parse(b)]), stalls: m.gaps.stalls.map((x) => ({ ...x, from: Date.parse(x.from), to: Date.parse(x.to) })) });
+const allRead = (x) => (x.dead === x.coins ? `all ${n0(x.coins)} coins` : `${n0(x.dead)} of ${n0(x.coins)} coins`);
+function gapNote(launched, judged, g) {
+  const s = g.stalls.find((x) => judged >= x.from && judged < x.to);
+  if (s) return `Judged during a stall in our trade feed (${s.when}, ${s.why}): ${allRead(s)} judged then read dead, so this verdict may be wrong.`;
+  const h = Math.floor(launched / 3_600_000) * 3_600_000, d = g.dark.find(([a, b]) => h >= a && h < b);
+  return d ? `Launched while our trade feed was down or mostly down (${whenUTC(d[0])} to ${whenUTC(d[1])}): its trades may not have been seen, so this verdict may be wrong.` : null;
+}
 const vsCall = (sc) => (overlap(sc.posted.broke5Ci, sc.control.broke5Ci) && overlap(sc.posted.graduation.ci95, sc.control.graduation.ci95) ? "Too few to call yet" : "The ranges have parted");
 
 function renderRecord(sc) {
@@ -327,7 +340,7 @@ function verdictOf(c) {
   const passed = list.length - fails - unknown, unread = unknown ? `, ${unknown} couldn’t be checked` : "";
   if (ch.pure) return { kind: "pure", text: "Pure", line: unknown ? `${passed} of ${list.length} checks passed at 0:30${unread}; none failed.` : `All ${list.length} checks passed at 0:30.` };
   if (fails) return { kind: "impure", text: `Not pure · ${fails} of ${list.length} failed`, line: `${fails} of ${list.length} checks failed at 0:30${unread}.` };
-  if (ch.alive === false) return { kind: "not_alive", text: "Too few buyers", line: `${ch.independent ?? 0} independent buyers at 0:30: too few to call it alive.` };
+  if (ch.alive === false && ch.pure !== false) return { kind: "not_alive", text: "Too few buyers", line: `${ch.independent ?? 0} independent buyers at 0:30: too few to call it alive.` };
   return { kind: "impure", text: "Not pure", line: "Its picture and metadata couldn’t be read at 0:30, so it couldn’t be checked for copies. Unchecked isn’t pure." };
 }
 const order = { fail: 0, unknown: 1, pass: 2 };
@@ -389,7 +402,7 @@ function renderAnswer(c) {
 }
 
 // ── the landing page ─────────────────────────────────────────────────────────────────────────────────────────────────
-function renderStats(s) {
+function renderStats(s, g) {
   tiles($("#stats"), [
     ["Launches", n0(s.launches), `${pct(s.bothFeeds)} seen by both feeds`],
     ["Dead at 0:30", n0(s.dead), "under 3 buyers or $2.75K"],
@@ -397,13 +410,21 @@ function renderStats(s) {
     ["Posted", n0(s.posted.n), `${n0(s.posted.broke5)} broke within 5:00`],
     ["Held back", n0(s.control.n), `${n0(s.control.broke5)} broke within 5:00`],
   ]);
+  // the gaps inside these 24 hours, as far as the last data build knows
+  const from = s.now - 86_400_000, said = [];
+  for (const [a, b] of g?.dark ?? []) if (b > from && a < s.now) said.push([a, `hours our trade feed was down or mostly down (${whenUTC(a)} to ${whenUTC(b)}), when almost every coin read dead`]);
+  for (const x of g?.stalls ?? []) if (x.to > from && x.from < s.now) said.push([x.from, `a stall in our trade feed (${x.when}, ${x.why}): ${allRead(x)} judged then read dead`]);
+  said.sort((x, y) => x[0] - y[0]);
+  $("#stats-note").hidden = !said.length;
+  $("#stats-note").textContent = said.length ? `These 24 hours include ${said.map((x) => x[1]).join("; and ")}.` : "";
 }
 
 function renderPosts(ps) {
   if (!ps.length) { $("#posts").replaceChildren(el("p", { class: "empty", text: "No pure launches yet in this window." })); return; }
   $("#posts").replaceChildren(...ps.map((p) => {
     const last = p.timeline[p.timeline.length - 1];
-    const state = p.kind === "control" ? ["control", p.state === "broken" ? "Held back · broke" : p.state === "dead" ? "Held back · died" : "Held back"] : p.state === "dead" ? ["dead", "Dead"] : p.state === "broken" ? ["broken", "Broken"] : ["pure", Date.now() - p.launched < 15.5 * 60_000 ? "Watching" : "Held up"];
+    const after = p.state === "broken" ? " · broke" : p.state === "dead" ? " · died" : "";
+    const state = p.kind === "control" ? ["control", `Held back${after}`] : p.kind !== "posted" ? ["control", `Not posted${after}`] : p.state === "dead" ? ["dead", "Dead"] : p.state === "broken" ? ["broken", "Broken"] : ["pure", Date.now() - p.launched < 15.5 * 60_000 ? "Watching" : "Held up"];
     return el("a", { class: "post", href: `/c/${p.mint}` },
       el("div", { class: "row" }, el("span", { class: "sym", text: ticker(p.symbol) }), el("span", { class: "name", text: p.name }), pill(state[0], state[1]), el("span", { class: "when", text: `posted ${ago(p.posted)}` })),
       el("div", { class: "last", text: last ? `${clock(last.at_ms - p.launched)}  ${last.text}` : `Pure at ${clock(p.posted - p.launched)}. Nothing since.` }));
@@ -414,7 +435,7 @@ function renderTape(rows) {
   if (!rows.length) { $("#tape-rows").replaceChildren(el("tr", {}, el("td", { colspan: "4", class: "empty", text: "Nothing judged yet." }))); return; }
   $("#tape-rows").replaceChildren(...rows.map((r) => {
     const n = r.buyers ?? 0;
-    const why = r.verdict === "dead" && r.deadReason === "mc" ? `Market cap $${(r.mcUsd / 1000).toFixed(1)}K, under the floor` : r.verdict === "dead" ? (n ? `${n} outside ${n === 1 ? "buyer" : "buyers"}` : "No outside buyers") : r.verdict === "pure" ? `${r.independent} independent buyers` : r.verdict === "not_alive" ? `${r.independent ?? 0} independent buyers` : r.fails.map((f) => checkName(f.check, "fail")).join(" · ");
+    const why = r.verdict === "dead" && r.deadReason === "mc" ? `Market cap $${(r.mcUsd / 1000).toFixed(1)}K, under the floor` : r.verdict === "dead" ? (n ? `${n} outside ${n === 1 ? "buyer" : "buyers"}` : "No outside buyers") : r.verdict === "pure" ? `${r.independent} independent buyers` : r.verdict === "not_alive" ? `${r.independent ?? 0} independent buyers` : r.fails.length ? r.fails.map((f) => checkName(f.check, "fail")).join(" · ") : "Picture not read";
     const tr = el("tr", { class: "go", tabindex: "0" },
       el("td", { class: "t", text: ago(r.at) }),
       el("td", { class: "sym" }, el("a", { href: `/c/${r.mint}`, text: ticker(r.symbol) })),
@@ -463,7 +484,8 @@ $("#lookup")?.addEventListener("submit", (e) => {
 
 async function homePage() {
   const [s, ps, t] = await Promise.all([api("summary"), api("posts?limit=12"), api("tape?limit=25")]);
-  setLive(s); renderStats(s); renderPosts(ps); renderTape(t); lookupDefault(t);
+  const g = await manifest().then(gapsOf).catch(() => null);
+  setLive(s); renderStats(s, g); renderPosts(ps); renderTape(t); lookupDefault(t);
 }
 
 // ── the coin page ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -479,7 +501,8 @@ async function coinPage() {
     return;
   }
   api("summary").then(setLive).catch(() => setLive(null));
-  const key = JSON.stringify(c);
+  const g = await manifest().then(gapsOf).catch(() => null);   // the feed's gaps, for the note; one fetch per page load
+  const key = JSON.stringify(c) + !!g;
   if (key === coinSeen) return;   // re-rendering an unchanged page would only drop the reader's hover
   coinSeen = key;
   const l = c.launch, ch = c.check, p = c.post, v = verdictOf(c);
@@ -492,23 +515,38 @@ async function coinPage() {
     el("h1", {}, el("span", { class: "sym", text: ticker(l.symbol) }), l.name ?? ""),
     el("div", { class: "mint" }, el("span", { text: l.mint }), copy, el("a", { href: `https://pump.fun/coin/${l.mint}`, rel: "noopener", text: "pump.fun ↗" }), el("a", { href: `https://solscan.io/token/${l.mint}`, rel: "noopener", text: "Solscan ↗" })),
     el("div", { class: "chips" }, el("span", { class: "chip", text: `Launched ${new Date(l.seen_ms).toUTCString().slice(5, 25)} UTC` }), ...chips.map((x) => el("span", { class: "chip", text: x }))));
-  const postLine = !p ? "Not posted." : p.kind === "control" ? "Held back for the comparison: watched, not posted." : p.kind === "capped" ? "Not posted: the hourly cap was reached." : "Posted.";
+  const postLine = !p ? "Not posted." : p.kind === "control" ? "Held back for the comparison: watched, not posted." : p.kind === "capped" ? "Not posted: the hourly cap was reached." : p.kind === "unposted" ? "Watched, not posted." : "Posted.";
   $("#verdict").replaceChildren(pill(v.kind, v.kind === "impure" ? "Not pure" : v.text), el("span", { text: `${v.line}${ch ? ` ${postLine}` : ""}` }), el("span", { class: "small", text: ch ? `Written ${clock(ch.at - l.seen_ms)} after launch and never changed.` : "" }));
+  const gap = ch && g ? gapNote(l.seen_ms, ch.at, g) : null;
+  $("#gap-note").hidden = !gap;
+  $("#gap-note").textContent = gap ?? "";
   $("#checks").replaceChildren(...checkItems(c));
   const facts = ch && !ch.dead ? (ch.facts ?? []) : [];
   $("#facts-s").hidden = !facts.length;
   $("#facts").replaceChildren(...facts.map((f) => el("li", {}, el("span", { class: "mark fact", text: "fact" }), el("span", { class: "fact-t", text: f }))));
-  $("#post-state").textContent = !p ? "Not posted." : p.kind === "control" ? "Pure, held back as part of the comparison set: watched, not posted." : p.kind === "capped" ? "Pure, not posted: the hourly cap was reached." : p.state === "broken" ? `Posted, then edited: ${p.broke_reason}` : "Posted to Assay Office.";
+  $("#post-state").textContent = !p ? "Not posted." : p.kind === "control" ? "Pure, held back as part of the comparison set: watched, not posted." : p.kind === "capped" ? "Pure, not posted: the hourly cap was reached." : p.kind === "unposted" ? "Pure, watched, not posted." : p.state === "broken" ? `Posted, then edited: ${p.broke_reason}` : "Posted to Assay Office.";
   $("#posttext").textContent = p?.text ?? "—";
   $("#seen").replaceChildren(...seenParts(c, true, $("#seen").clientWidth - 48));
   $("#ended").replaceChildren(...endedParts(c, true));
   $("#timeline").replaceChildren(...(c.timeline.length ? c.timeline.map((t) => el("li", {}, el("span", { class: "at", text: clock(t.at_ms - l.seen_ms) }), el("span", { text: t.text }))) : [el("li", { class: "empty", text: "No events." })]));
 }
 
+// ── the data page ──────────────────────────────────────────────────────────────────────────────────────────────────
+const mb = (b) => `${(b / 1e6).toFixed(1)} MB`;
+async function dataPage() {
+  const m = await manifest();
+  $("#data-built").textContent = `${n0(m.coins)} coins, from ${dayUTC(Date.parse(m.from))} to our backup of ${whenUTC(Date.parse(m.backupTaken))}. Built ${dayUTC(Date.parse(m.built))}.`;
+  $("#data-rows").replaceChildren(...m.files.map((f) => {
+    const month = /assay-(\d{4})-(\d{2})/.exec(f.name), ym = month ? `${MON[Number(month[2]) - 1]} ${month[1]}` : "";
+    return el("tr", {}, el("td", {}, el("a", { href: `/data/${encodeURIComponent(f.name)}`, text: f.name })), el("td", { text: ym }), el("td", { class: "num", text: n0(f.rows) }), el("td", { class: "num", text: mb(f.bytes) }));
+  }));
+}
+
 // ── boot ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const page = document.body.dataset.page;
 const live = () => api("summary").then(setLive);
 if (page === "home") scorecard().then(renderRecord).catch((e) => console.error(e));
+if (page === "data") dataPage().catch((e) => { console.error(e); $("#data-rows").replaceChildren(el("tr", {}, el("td", { colspan: "4", class: "empty", text: "The file list couldn’t be loaded. Try again in a moment." }))); });
 if (page === "scorecard") scorecard().then(renderScorecard).catch((e) => { console.error(e); $("#sc-rows").replaceChildren(el("tr", {}, el("td", { colspan: "5", class: "empty", text: "The scorecard couldn’t be loaded. Try again in a moment." }))); });
 const run = page === "home" ? homePage : page === "coin" ? coinPage : live;
 let busy = false;   // one poll at a time: a slow answer mustn't stack up behind the timer

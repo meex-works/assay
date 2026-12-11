@@ -50,6 +50,7 @@ test("the queries that ran for minutes now read an index", () => {
   uses("lastMetric", "metrics_at");
   uses("tape", "checks_at");
   uses("copiesOf", "launches_image (image_sha=?)");                   // first seen: one picture's launches, not all of them
+  uses("firstOfImage", "launches_image (image_sha=?)");               // the overlay's copy badge, once per picture
 });
 
 test("the engine's resume reads the last 30 minutes through launches_seen, not a scan (src/run.ts:142)", () => {

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         assay overlay for pump.fun
 // @namespace    https://assay.meex.work
-// @version      0.3.0
-// @description  assay's verdict on every pump.fun coin: a badge on each coin link, and the evidence on each coin page. Read-only: no wallet access, no prices.
+// @version      0.4.0
+// @description  assay's verdict on every pump.fun coin: a badge on each coin link (and a second one on copies), and the evidence on each coin page. Read-only: no wallet access, no prices.
 // @author       SHYGUY LLC
 // @license      MIT
 // @homepageURL  https://github.com/meex-works/assay
@@ -21,7 +21,8 @@
 /*
  * How it works, so you can check it does nothing else:
  *  - It reads the page's links to /coin/<mint>, asks assay.meex.work what it found for those mints (one request per
- *    batch of up to 100), and draws a small badge on each link.
+ *    batch of up to 100), and draws a small badge on each link, plus a "copy" badge when an earlier launch had the
+ *    same picture.
  *  - On a coin page it shows a panel with the checklist, the post if there was one, and the timeline.
  *  - It never reads or touches your wallet, never signs anything, never sends anything but mint addresses.
  *  - Everything it draws lives in a Shadow DOM, so pump.fun's styles and its own never mix. Coin names are untrusted
@@ -30,7 +31,7 @@
 (function () {
   "use strict";
   const API = "https://assay.meex.work/api";
-  const SITE = "https://assay.meex.work";
+  const SITE = "https://assayoffice.xyz";
   const MINT = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
   const TTL = 30_000;                       // re-ask about a mint after 30 s (verdicts change during the watch)
   const cache = new Map();                  // mint → { at, data|null }
@@ -90,6 +91,8 @@
     .broken { background: #dc2626; color: #fff; } .impure { background: #f97316; color: #1c0a00; }
     .pending { background: #d9a441; color: #1a1d22; }
     .dead, .not_alive { background: #374151; color: #cbd5e1; opacity: .8; } .unseen { background: #1f2937; color: #9ca3af; opacity: .7; }
+    .copy { background: #1c2025; color: #e8c47a; box-shadow: inset 0 0 0 1px #d9a44199, 0 1px 3px rgba(0,0,0,.5); }
+    .b[hidden] { display: none; }
     @media (prefers-reduced-motion: reduce) { .watch { animation: none; } }
     .p { position: fixed; right: 16px; bottom: 16px; width: 340px; max-height: 70vh; overflow: auto; z-index: 2147483647;
          background: #1c2025; color: #ece6d8; border: 1px solid #d9a44180; border-radius: 12px; box-shadow: 0 10px 40px #0008;
@@ -122,6 +125,12 @@
   `;
   const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const clock = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+  const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const day = (ms) => { const d = new Date(ms); return `${d.getUTCDate()} ${MON[d.getUTCMonth()]}`; };
+  const whenUTC = (ms) => { const d = new Date(ms); return `${day(ms)}, ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")} UTC`; };
+  const ticker = (s) => `${s?.startsWith("$") ? "" : "$"}${s ?? "?"}`;
+  // "First seen" only goes back to the day assay started, so it always says so
+  const SINCE = "the earliest assay has seen with this picture (since 4 Nov)";
 
   function label(d) {
     if (d === undefined) return null;                       // the request failed: draw nothing rather than guess
@@ -156,15 +165,18 @@
       if (!host) {
         host = document.createElement("span");
         host.setAttribute(BADGE, "");
-        host.style.cssText = "position:absolute;top:6px;right:6px;z-index:5;pointer-events:auto;";
+        host.style.cssText = "position:absolute;top:6px;right:6px;z-index:5;pointer-events:auto;display:flex;gap:4px;";
         if (getComputedStyle(a).position === "static") a.style.position = "relative";
         const root = host.attachShadow({ mode: "open" });
-        root.append(Object.assign(document.createElement("style"), { textContent: CSS }), h("span", "b"));
+        root.append(Object.assign(document.createElement("style"), { textContent: CSS }), h("span", "b"), h("span", "b copy"));
         a.append(host);
       }
-      const b = host.shadowRoot.querySelector(".b");
+      const [b, cp] = host.shadowRoot.querySelectorAll(".b");
       if (b.textContent !== lab[1] || !b.classList.contains(lab[0])) { b.className = `b ${lab[0]}`; b.textContent = lab[1]; }
       b.title = `assay: ${lab[2] ?? lab[1]}`;
+      const first = c.data?.copyOf;
+      cp.hidden = !first;
+      if (first) { const t = `copy · ${day(first.at)}`; if (cp.textContent !== t) cp.textContent = t; cp.title = `assay: a copy of ${ticker(first.symbol)} from ${whenUTC(first.at)}, ${SINCE}`; }
     }
   }
 
@@ -198,12 +210,23 @@
     else if (ch.dead) s1.append(h("div", "small", ch.reason === "mc" ? `Market cap about $${Math.round(ch.mcUsd).toLocaleString("en-US")} at 0:30: dead on arrival.` : `${ch.buyers ?? 0} outside ${ch.buyers === 1 ? "buyer" : "buyers"} at 0:30: dead on arrival.`));
     else for (const x of [...(ch.checks ?? []), ...(ch.facts ?? []).map((f) => ({ result: "fact", fact: f }))]) { const r = h("div", "row"); r.append(h("span", `m ${x.result}`, x.result), h("span", null, x.fact)); s1.append(r); }
     p.append(s1);
+    const cp = c.copies;   // null when the picture couldn't be read
+    if (cp) {
+      const s4 = h("section"); s4.append(h("h4", null, "First seen"));
+      if (!cp.isFirst) {
+        const a = h(MINT.test(cp.first.mint) ? "a" : "span", null, `${ticker(cp.first.symbol)} ${cp.first.name ?? ""}`.trim());
+        if (a.tagName === "A") a.href = `/coin/${cp.first.mint}`;
+        s4.append(h("div", "small", `A copy of a coin from ${whenUTC(cp.first.at)}, ${SINCE}:`), a,
+          h("div", "small", `${cp.launches.toLocaleString("en-US")} launches with this picture so far.`));
+      } else s4.append(h("div", "small", cp.launches > 1 ? `This is ${SINCE}. ${(cp.launches - 1).toLocaleString("en-US")} later ${cp.launches === 2 ? "launch" : "launches"} copied it.` : `No other launch with this picture since 4 Nov.`));
+      p.append(s4);
+    }
     if (c.timeline?.length) {
       const s2 = h("section"); s2.append(h("h4", null, "Since launch"));
       for (const t of c.timeline) { const d = h("div", "t"); d.append(h("i", null, clock(t.at_ms - launched)), document.createTextNode(t.text)); s2.append(d); }
       p.append(s2);
     }
-    const s3 = h("section"); const a = h("a", null, "The full evidence on assay.meex.work"); a.href = `${SITE}/c/${m}`; a.target = "_blank"; a.rel = "noopener";
+    const s3 = h("section"); const a = h("a", null, "The full evidence on assayoffice.xyz"); a.href = `${SITE}/c/${m}`; a.target = "_blank"; a.rel = "noopener";
     s3.append(a, h("div", "small", "No prices. Not a recommendation: do your own research."));
     p.append(s3);
     document.body.append(panelHost);
