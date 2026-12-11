@@ -1,0 +1,11 @@
+# Once a night. Persistent: a night missed while the server was off runs at the next boot.
+[Unit]
+Description=assay nightly backup
+
+[Timer]
+OnCalendar=*-*-* 09:40:00 UTC
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

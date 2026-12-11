@@ -109,7 +109,19 @@ crontab -e
 
 (`sudo apt-get install -y sqlite3` if the command is missing.)
 
-The file grows by roughly 100–300 MB a day; trades older than `store.keep_trades_days` (8) are pruned automatically.
+The file grows by roughly 100–300 MB a day; trades older than `store.keep_trades_days` (3 in `config/assay.yaml`) are
+pruned automatically.
+
+Once the file is big, `.backup` copies all of it, trades and free space included. `scripts/backup.py` copies everything
+assay can't get back (every table but trades) in one consistent read while assay runs, and writes a manifest beside it.
+`deploy/assay-backup.sh` runs it nightly and sends the copy to [restic](https://restic.net/) (any backend), with
+`deploy/assay-backup.service`, `.timer` and `.env.example` to install it. To rebuild a database from a copy:
+
+```sh
+python3 scripts/restore.py ~/assay-backup/assay-backup.db ~/assay-restored.db
+```
+
+It recreates every table with its keys and indexes (trades empty), then checks the row counts against the manifest.
 
 ## 7. Stopping it
 

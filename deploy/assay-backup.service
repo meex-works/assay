@@ -1,0 +1,20 @@
+# The nightly backup (deploy/assay-backup.sh): every table but trades, copied while assay runs, then sent to restic.
+# Copy this and assay-backup.timer to /etc/systemd/system/, replace YOUR_USER and the paths, write the env file
+# (deploy/assay-backup.env.example), run `restic init` once with it, then:
+#   sudo systemctl daemon-reload && sudo systemctl enable --now assay-backup.timer
+# Run one by hand: sudo systemctl start assay-backup && journalctl -u assay-backup -f
+[Unit]
+Description=assay nightly backup (every table but trades, to restic)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=YOUR_USER
+WorkingDirectory=/home/YOUR_USER/assay
+EnvironmentFile=/home/YOUR_USER/.assay-backup.env
+ExecStart=/home/YOUR_USER/assay/deploy/assay-backup.sh
+Nice=19
+CPUWeight=20
+MemoryMax=800M
+TimeoutStartSec=3h
