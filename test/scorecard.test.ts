@@ -25,11 +25,14 @@ const T0 = Math.floor((Date.now() - 20 * DAY) / HOUR) * HOUR;   // backup.py sta
 const SHARE = Number(parse(readFileSync(join(ROOT, "config/assay.yaml"), "utf8")).post.control_share);
 const isControl = (mint: string) => createHash("sha256").update(mint).digest()[0] < 256 * SHARE;
 const curveOf = (mint: string) => PublicKey.findProgramAddressSync([Buffer.from("bonding-curve"), new PublicKey(mint).toBuffer()], new PublicKey(PUMP))[0].toBase58();
-const checks = (original: string) => [{ check: "original", result: original, fact: "" }, { check: "dev_buy", result: "pass", fact: "" }];
+// dev_holding is written only when it fails (pure.ts), like the real verdicts
+const checks = (original: string, devSold = false) => [{ check: "original", result: original, fact: "" }, { check: "dev_buy", result: "pass", fact: "" },
+  ...(devSold ? [{ check: "dev_holding", result: "fail", fact: "Dev sold 100% of their buy." }] : [])];
 
 // 10 hours × 300 launches. Per hour: 100 alive; 50 evaluated but alive: false (and all of those graduate, so counting
-// them would show); the rest dead on buyers or on market cap. Hour 4 is dark: every coin reads dead.
-function world(dir: string) {
+// them would show); the rest dead on buyers or on market cap. Hour 4 is dark: every coin reads dead. `outage` adds that
+// many more hours after them in which every coin reads {dead, buyers: 0}, like 11-10 → 11-23.
+function world(dir: string, outage = 0) {
   const path = join(dir, "assay.db");
   const db = new DatabaseSync(path);
   db.exec("PRAGMA journal_mode = WAL");
@@ -60,7 +63,7 @@ function world(dir: string) {
       }
       aliveN++;
       const original = i % 2 === 0 ? "pass" : "fail", pure = original === "pass" && i % 4 === 0;
-      C.run(mint, at, +pure, JSON.stringify({ pure, alive: true, checks: checks(original), clusters: 0, facts: {}, independent: 5, mcUsd: 7400 }));
+      C.run(mint, at, +pure, JSON.stringify({ pure, alive: true, checks: checks(original, i % 6 === 3), clusters: 0, facts: {}, independent: 5, mcUsd: 7400 }));
       // the planted pattern: pass → every 10th graduates; fail → every 100th; one curve in 200 is gone
       const n = original === "pass" ? passN++ : failN++;
       state.set(curveOf(mint), n % 200 === 199 ? "missing" : original === "pass" ? (n % 10 === 0 ? "graduated" : "open") : n % 100 === 0 ? "graduated" : "open");
@@ -74,6 +77,10 @@ function world(dir: string) {
       P.run(mint, at, m, null, "t", m == null ? "unposted" : "pure");
       watched.push({ mint, seen, channel: m, control: false, broke: null });
     }
+  }
+  for (let h = 10; h < 10 + outage; h++) for (let i = 0; i < 300; i++) {
+    const mint = new PublicKey(randomBytes(32)).toBase58(), seen = T0 + h * HOUR + i * 1000;
+    L.run(mint, seen); C.run(mint, seen + 30_000, 0, JSON.stringify({ dead: true, buyers: 0 }));
   }
   // the watch breaks some, posted or not: every 3rd within 2 minutes, every 7th after 10; every 5th dies
   watched.forEach((w, k) => {
@@ -153,6 +160,14 @@ test("the planted pattern comes back out of a restored copy: alive coins only, d
     assert.ok(o.lift > 5, `lift ${o.lift}`);
     assert.equal(sc.byCheck.dev_buy.fail.n, 0);
     assert.ok(sc.outcomes.missing > 0 && sc.overall.n === 900 - sc.outcomes.missing, "missing curves are counted apart, not as 'didn't graduate'");
+    // a check written only when it fails is compared with every coin that didn't fail it
+    const dh = sc.byCheck.dev_holding;
+    assert.equal(dh.compare, "not failed");
+    assert.equal(dh.pass.n, 0);
+    assert.equal(dh.fail.n + dh.notFailed.n, sc.overall.n);
+    assert.ok(dh.lift != null);
+    assert.equal(sc.byCheck.original.compare, "pass");
+    assert.equal(sc.weekly.reduce((a: number, w: any) => a + w.n, 0), sc.overall.n, "the weeks add up to the whole");
     // posted = reached the channel; control = held back by the hash, whatever its state says now ('capped', 'broken', 'dead')
     const posted = w.watched.filter((x) => x.channel != null), control = w.watched.filter((x) => x.control);
     assert.ok(control.length > 3 && posted.length > 10, `the world needs both groups (posted ${posted.length}, control ${control.length})`);
@@ -169,6 +184,20 @@ test("the planted pattern comes back out of a restored copy: alive coins only, d
     const r2 = await run(dir, db, chain.url);
     assert.equal(r2.code, 0, r2.err);
     assert.equal(chain.served() - before, Math.ceil(sc.outcomes.open / 100));
+  } finally { chain.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("an outage longer than the lit hours is still found: dark is measured against the hours around it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "assay-sc-"));
+  const w = world(dir, 14);   // 15 of 24 hours dark: a whole-run median of the alive share is 0
+  const chain = await mockChain(w.state);
+  try {
+    const r = await run(dir, restored(dir, w.path), chain.url);
+    assert.equal(r.code, 0, r.err);
+    const sc = JSON.parse(readFileSync(join(dir, "sc.json"), "utf8"));
+    const at = (h: number) => new Date(T0 + h * HOUR).toISOString().slice(0, 16) + "Z";
+    assert.deepEqual(sc.darkHoursLeftOut, [[at(4), at(5)], [at(10), at(24)]]);
+    assert.equal(sc.population, 900);
   } finally { chain.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 

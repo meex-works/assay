@@ -67,9 +67,21 @@ for (const r of rows) {
   if (j.alive === true) { s.alive++; coins.push({ mint: r.mint, seen: r.seen_ms, hour: h, v: j }); }
   hours.set(h, s);
 }
-const shares = [...hours.values()].filter((s) => s.judged >= 100).map((s) => s.alive / s.judged).sort((a, b) => a - b);
-const medianShare = shares[shares.length >> 1] ?? 0;
-const dark = new Set([...hours].filter(([, s]) => s.judged < 100 || s.alive / s.judged < 0.2 * medianShare).map(([h]) => h));
+// An hour is dark when it saw under 100 launches, or far fewer coins alive than the hours around it (within 3.5 days,
+// among hours that had any). The neighbourhood, not the whole run: the alive share moves with the market, and a long
+// outage (11-10 → 11-23 every coin read dead, the trade feed was down) drags a whole-run median to zero, which flags
+// nothing. An hour with no lit hour near it is dark when it has no coin alive.
+const hourList = [...hours].sort((a, b) => a[0] - b[0]);
+const lit = hourList.filter(([, s]) => s.judged >= 100 && s.alive > 0).map(([h, s]) => [h, s.alive / s.judged] as [number, number]);
+const localMedian = (h: number) => {
+  const xs = lit.filter(([t]) => Math.abs(t - h) <= 84 * HOUR).map(([, x]) => x).sort((a, b) => a - b);
+  return xs.length ? xs[xs.length >> 1] : null;
+};
+const dark = new Set(hourList.filter(([h, s]) => {
+  if (s.judged < 100) return true;
+  const m = localMedian(h);
+  return m == null ? s.alive === 0 : s.alive / s.judged < 0.2 * m;
+}).map(([h]) => h));
 const ranges: [number, number][] = [];
 for (const h of [...dark].sort((a, b) => a - b)) { const last = ranges.at(-1); if (last && last[1] === h) last[1] = h + HOUR; else ranges.push([h, h + HOUR]); }
 const pop = coins.filter((c) => !dark.has(c.hour));
@@ -144,12 +156,28 @@ const rate = (xs: { mint: string }[]) => {
   return { n, graduated: k, rate: n ? +(k / n).toFixed(5) : null, ci95: wilson(k, n) };
 };
 const checkNames = [...new Set(pop.flatMap((c) => (c.v.checks ?? []).map((x: any) => x.check)))].sort();
+// Per check: graduation when it passed vs when it failed. Some checks write only failures (dev_holding: pure.ts adds it
+// only when the dev sold over half), so a coin with no entry passed or wasn't asked; for those the comparison is failed
+// vs every coin that didn't fail, and says so.
 const byCheck = Object.fromEntries(checkNames.map((name) => {
   const res = (r: string) => pop.filter((c) => (c.v.checks ?? []).some((x: any) => x.check === name && x.result === r));
-  const pass = rate(res("pass")), fail = rate(res("fail")), unknown = rate(res("unknown"));
-  return [name, { pass, fail, unknown, failShare: +(fail.n / Math.max(1, pass.n + fail.n + unknown.n)).toFixed(4),
-    lift: pass.rate != null && fail.rate ? +(pass.rate / fail.rate).toFixed(2) : null }];
+  const failed = new Set(res("fail").map((c) => c.mint));
+  const pass = rate(res("pass")), fail = rate(res("fail")), unknown = rate(res("unknown")), notFailed = rate(pop.filter((c) => !failed.has(c.mint)));
+  const failOnly = pass.n === 0 && fail.n > 0, base = failOnly ? notFailed : pass;
+  return [name, { pass, fail, unknown, notFailed, compare: failOnly ? "not failed" : "pass",
+    failShare: +(fail.n / Math.max(1, pass.n + fail.n + unknown.n)).toFixed(4),
+    lift: base.rate != null && fail.rate ? +(base.rate / fail.rate).toFixed(2) : null }];
 }));
+// week by week (weeks start Monday, UTC): how many were judged and alive, and how the population did
+const weekOf = (ms: number) => { const d = new Date(ms); d.setUTCHours(0, 0, 0, 0); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
+const weeks = new Map<string, { judged: number; alive: number; darkHours: number; pop: { mint: string }[] }>();
+for (const [h, s] of hourList) {
+  const w = weeks.get(weekOf(h)) ?? { judged: 0, alive: 0, darkHours: 0, pop: [] };
+  w.judged += s.judged; w.alive += s.alive; if (dark.has(h)) w.darkHours++;
+  weeks.set(weekOf(h), w);
+}
+for (const c of pop) weeks.get(weekOf(c.hour))!.pop.push(c);
+const weekly = [...weeks].sort().map(([week, w]) => ({ week, judged: w.judged, alive: w.alive, darkHours: w.darkHours, ...rate(w.pop) }));
 const pure = pop.filter((c) => c.v.pure === true), notPure = pop.filter((c) => c.v.pure !== true);   // everyone here is alive
 const group = (ps: any[]) => {
   const old = ps.filter((p) => p.seen_ms < taken - MIN_AGE * DAY);
@@ -165,11 +193,16 @@ const out = {
   population: pop.length, outcomes: { graduated: pop.filter((c) => known.get(c.mint) === "graduated").length, open: pop.filter((c) => known.get(c.mint) === "open").length, missing: pop.filter((c) => known.get(c.mint) === "missing").length },
   overall: rate(pop), pure: rate(pure), notPure: rate(notPure), pureLift: rate(pure).rate != null && rate(notPure).rate ? +((rate(pure).rate as number) / (rate(notPure).rate as number)).toFixed(2) : null,
   byCheck, posted: group(postedRows), control: group(controlRows), neither: posts.length - postedRows.length - controlRows.length,
-  rpcCalls: calls,
+  weekly, rpcCalls: calls,
 };
 writeFileSync(OUT, JSON.stringify(out, null, 1));
 const pc = (x: number | null) => (x == null ? "—" : `${(x * 100).toFixed(2)}%`);
 console.log(`window ${out.window.from} → ${out.window.to} · judged ${out.judged.toLocaleString()} · alive at 0:30 ${out.aliveAt30s.toLocaleString()} · dark hours left out: ${ranges.length} spans (${out.darkCoinsLeftOut} coins)`);
 console.log(`population ${out.population.toLocaleString()} · graduated ${out.outcomes.graduated} · overall ${pc(out.overall.rate)} · pure ${pc(out.pure.rate)} (n ${out.pure.n}) vs not ${pc(out.notPure.rate)} · lift ${out.pureLift}`);
-for (const [k, v] of Object.entries(byCheck) as any) console.log(`  ${k.padEnd(18)} pass ${pc(v.pass.rate)} (n ${v.pass.n}) · fail ${pc(v.fail.rate)} (n ${v.fail.n}) · lift ${v.lift ?? "—"}`);
+console.log(`dark: ${out.darkHoursLeftOut.map(([a, b]) => `${a.slice(5, 13)}→${b.slice(5, 13)}`).join(", ") || "none"}`);
+for (const [k, v] of Object.entries(byCheck) as any) {
+  const base = v.compare === "pass" ? v.pass : v.notFailed;
+  console.log(`  ${k.padEnd(18)} ${v.compare === "pass" ? "pass" : "not failed"} ${pc(base.rate)} (n ${base.n}) · fail ${pc(v.fail.rate)} (n ${v.fail.n}) · lift ${v.lift ?? "—"}`);
+}
+for (const w of weekly) console.log(`  week ${w.week}  judged ${w.judged.toLocaleString().padStart(7)} · alive ${String(w.alive).padStart(5)} · dark h ${String(w.darkHours).padStart(3)} · graduated ${pc(w.rate)} (n ${w.n})`);
 console.log(`posted ${JSON.stringify(out.posted)}\ncontrol ${JSON.stringify(out.control)}\nrpc calls ${calls} → ${OUT}`);
