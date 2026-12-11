@@ -1,9 +1,13 @@
-// assay.meex.work: the static front end, plus /api/* proxied to the read-only API (through a Cloudflare Tunnel)
+// assayoffice.xyz: the static front end, plus /api/* proxied to the read-only API (through a Cloudflare Tunnel)
 // with the shared key and a few seconds of edge cache, so the server never sees viewer traffic directly.
 import { hygiene, securityTxt } from "./hygiene.mjs";
 
 // Your site and your API, from wrangler.toml [vars]: SITE_ORIGIN, API_ORIGIN.
-let ORIGIN = "https://assay.meex.work";
+let ORIGIN = "https://assayoffice.xyz";
+// The site's old address. The overlay and the extension call its /api, and installed userscripts update from its
+// /assay.user.js, so those keep answering there; every other path moves to ORIGIN with a 301.
+const OLD_HOST = "assay.meex.work";
+const OLD_STAYS = /^\/(?:api\/|assay\.user\.js$|assay-extension\.zip$)/;
 const CSP = [
   "default-src 'self'", "script-src 'self' https://static.cloudflareinsights.com", "style-src 'self' https://fonts.googleapis.com", "font-src https://fonts.gstatic.com",
   "img-src 'self' data:", "connect-src 'self' https://cloudflareinsights.com", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'", "object-src 'none'",
@@ -11,14 +15,15 @@ const CSP = [
 const TTL = { summary: 15, tape: 5, posts: 5, coin: 10, batch: 10 };
 
 const robots = () => `User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${ORIGIN}/sitemap.xml\n`;
-const sitemap = () => `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${ORIGIN}/</loc><changefreq>always</changefreq></url>\n  <url><loc>${ORIGIN}/how</loc><changefreq>monthly</changefreq></url>\n  <url><loc>${ORIGIN}/tutorials</loc><changefreq>monthly</changefreq></url>\n  <url><loc>${ORIGIN}/overlay</loc><changefreq>monthly</changefreq></url>\n  <url><loc>${ORIGIN}/terms</loc><changefreq>yearly</changefreq></url>\n  <url><loc>${ORIGIN}/privacy</loc><changefreq>yearly</changefreq></url>\n</urlset>\n`;
+const sitemap = () => `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${ORIGIN}/</loc><changefreq>always</changefreq></url>\n  <url><loc>${ORIGIN}/scorecard</loc><changefreq>weekly</changefreq></url>\n  <url><loc>${ORIGIN}/how</loc><changefreq>monthly</changefreq></url>\n  <url><loc>${ORIGIN}/tutorials</loc><changefreq>monthly</changefreq></url>\n  <url><loc>${ORIGIN}/overlay</loc><changefreq>monthly</changefreq></url>\n  <url><loc>${ORIGIN}/terms</loc><changefreq>yearly</changefreq></url>\n  <url><loc>${ORIGIN}/privacy</loc><changefreq>yearly</changefreq></url>\n</urlset>\n`;
 const llms = () => `# Assay Office
 
 > The public end of assay (https://github.com/meex-works/assay): every pump.fun launch checked 30 seconds in; pure
 > launches (honest structure: small dev buy, no bundle, no known bad wallets early, original identity, honest links)
 > are posted to https://t.me/assayoffice with no market details, watched for 15 minutes, and edited if purity breaks.
 
-- [The tape](${ORIGIN}/): every judged coin, every post, the last 24 hours' numbers
+- [Home](${ORIGIN}/): the record so far, a lookup for any coin since 4 Nov 2026 (its checks, the first coin with the same picture, how it ended), the tape
+- [Scorecard](${ORIGIN}/scorecard): each 0:30 check set against whether the coin graduated off its bonding curve three days later; data at ${ORIGIN}/scorecard.json
 - [How it works](${ORIGIN}/how): the checklist, the watch, the comparison set
 - [Source](https://github.com/meex-works/assay): MIT; design docs, verification against mainnet, the service
 
@@ -65,6 +70,7 @@ export default {
     const url = new URL(req.url);
     if (req.method !== "GET" && req.method !== "HEAD") return new Response("Method not allowed", { status: 405 });
     const p = url.pathname;
+    if (url.hostname === OLD_HOST && !OLD_STAYS.test(p)) return hygiene(new Response(null, { status: 301, headers: { location: `${ORIGIN}${p}${url.search}` } }));
     let res;
     if (p.startsWith("/api/")) res = await proxy(req, env, ctx, p);
     else if (p === "/robots.txt") res = new Response(robots(), { headers: { "content-type": "text/plain; charset=utf-8" } });

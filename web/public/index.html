@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Assay Office</title>
-<meta name="description" content="Pure pump.fun launches, checked thirty seconds in and watched for fifteen minutes. No prices.">
-<link rel="canonical" href="https://assay.meex.work/">
+<meta name="description" content="Every pump.fun launch, judged thirty seconds in, then scored on how it ended. No prices.">
+<link rel="canonical" href="https://assayoffice.xyz/">
 <meta property="og:type" content="website">
-<meta property="og:url" content="https://assay.meex.work/">
+<meta property="og:url" content="https://assayoffice.xyz/">
 <meta property="og:title" content="Assay Office">
-<meta property="og:description" content="Pure pump.fun launches, checked thirty seconds in and watched for fifteen minutes. No prices.">
-<meta property="og:image" content="https://assay.meex.work/og.png">
+<meta property="og:description" content="Every pump.fun launch, judged thirty seconds in, then scored on how it ended. No prices.">
+<meta property="og:image" content="https://assayoffice.xyz/og.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#15181c">
 <link rel="icon" href="/favicon.png" type="image/png">
@@ -20,49 +20,97 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap">
 <link rel="stylesheet" href="/app.css">
 </head>
-<body data-page="tape">
+<body data-page="home">
 <header class="top"><div class="wrap">
   <a class="brand" href="/"><img src="/logo-256.png" alt="" width="34" height="34"><b>Assay Office</b></a>
   <span class="live" id="live" title="Feed status"><i></i><span>connecting</span></span>
-  <nav aria-label="Main">
-    <a href="/" aria-current="page">Tape</a>
+  <button class="menu" type="button" aria-label="Menu" aria-expanded="false" aria-controls="nav"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <nav aria-label="Main" id="nav">
+    <a href="/scorecard">Scorecard</a>
+    <a href="/#tape">Tape</a>
     <a href="/overlay">Overlay</a>
-    <a href="/tutorials">Tutorials</a>
     <a href="/how">How it works</a>
-    <a href="https://t.me/assayoffice">Telegram</a>
-    <a href="https://github.com/meex-works/assay">GitHub</a>
+    <a class="icon" href="https://t.me/assayoffice" aria-label="Telegram"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 4 3 11l6 2 2 6 3-4 5 4z"/></svg></a>
+    <a class="icon" href="https://github.com/meex-works/assay" aria-label="GitHub"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 19c-4 1.5-4-2-6-2.5m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1-.3-3.4 1.3a11.7 11.7 0 0 0-6.2 0C6.6 2.3 5.6 2.6 5.6 2.6a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4.2 9c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2v3.5"/></svg></a>
   </nav>
+  <form class="search" role="search" data-go><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input name="q" placeholder="Paste a mint" aria-label="Look up a coin by its mint or pump.fun link" autocomplete="off" spellcheck="false"></form>
 </div></header>
-<main class="wrap">
-<section class="intro">
-  <h1>Every pump.fun launch, checked thirty seconds in. <em>The pure ones are posted.</em></h1>
-  <p>A launch is pure when its structure is honest: a small dev buy and nothing hidden, no bundle, no known bad wallets among the first buyers, an original image and metadata, and links that say what they claim. Each post is watched for fifteen minutes and edited the moment that stops being true. Nothing here is a price.</p>
-  <p class="notice">Silent run, started 4 November 2026. The numbers below are live and unfiltered.</p>
+<main class="wrap page">
+<section class="hero">
+  <span class="kicker">Running since 4 Nov 2026</span>
+  <h1>Every pump.fun launch, judged at thirty seconds. <em>Then we check how it ended.</em></h1>
+  <p class="lede">The verdict is written at 0:30, before anyone knows how the coin ends, and never changed. Once a coin is at least three days old we read the chain to see whether it graduated. Nothing here is a price.</p>
+  <div class="actions"><a class="btn" href="/scorecard">Read the scorecard</a><a class="btn ghost" href="#tape">Watch the tape</a></div>
 </section>
 
-<section aria-label="The last 24 hours">
+<section class="block" aria-label="The record so far">
+  <div class="stats big" id="record">
+    <div class="stat"><span class="k">Judged at 0:30</span><span class="v">—</span><span class="s">&nbsp;</span></div>
+  </div>
+  <p class="window" id="record-window">&nbsp;</p>
+</section>
+
+<section class="duo" aria-label="What the verdict knew">
+  <div class="panel card">
+    <div><h2>What the 0:30 verdict knew</h2><p class="sub">How much more often a coin graduated when the check passed. Log scale; the line is “no difference”.</p></div>
+    <div class="ratios" id="ratios"></div>
+    <div class="axis" aria-hidden="true"><span></span><span><span>¼× as often</span><span>1×</span><span>4× as often</span></span><span></span></div>
+    <p class="small" id="ratios-note">&nbsp;</p>
+  </div>
+  <div class="stack">
+    <div class="panel-gold card">
+      <h2>How it’s scored</h2>
+      <ol class="steps">
+        <li><b>0:30.</b> Every launch gets its verdict. It is stored and never edited.</li>
+        <li><b>Three days or more on.</b> Each scorecard reads the bonding curve of every coin at least three days old: finished, or not.</li>
+        <li><b>Compare.</b> Each check’s pass against its fail, with the counts and the ranges.</li>
+      </ol>
+      <a class="more" href="/scorecard">The full scorecard →</a>
+    </div>
+    <div class="panel card tight" id="vs">
+      <span class="kicker quiet">Posted vs held back</span>
+      <span class="serif">—</span>
+      <span class="small">&nbsp;</span>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="lookup-s" aria-labelledby="lookup-h">
+  <div class="headline"><h2 id="lookup-h">Look up a coin</h2><span class="small">any pump.fun launch since 4 Nov</span></div>
+  <form class="lookup-form" id="lookup">
+    <label><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input name="q" placeholder="Mint or pump.fun link" aria-label="Mint address or pump.fun link" autocomplete="off" spellcheck="false"></label>
+    <button class="btn" type="submit">Look it up</button>
+  </form>
+  <p class="lookup-msg" id="lookup-msg" role="status">&nbsp;</p>
+  <div class="panel answer" id="answer"><p class="empty">Loading.</p></div>
+</section>
+
+<section class="fact3" aria-label="What the record shows">
+  <div><span class="kicker quiet">Copies · 4 Nov – 10 Dec</span><b>66%</b><p>of launches reuse a picture that was already launched: 843,327 of the 1,276,579 whose picture we could read.</p></div>
+  <div><span class="kicker quiet">Most copied · 4 Nov – 10 Dec</span><b>4,849</b><p>launches with one picture. The first was $DICE, on 4 Nov.</p></div>
+  <div><span class="kicker quiet" id="fx-k">Copies graduate · 4 Nov – 8 Dec</span><b id="fx-v">5.4%</b><p id="fx-t">of copies with real buyers at 0:30 graduated, against 5.7% of originals: about the same. A copy reuses an earlier launch’s picture or metadata, or a name or ticker from the day before.</p><a class="more" href="/scorecard">Scorecard →</a></div>
+</section>
+
+<section class="block" aria-labelledby="now-h">
+  <div class="headline"><h2 id="now-h">Right now</h2><span class="small">last 24 hours</span></div>
   <div class="stats" id="stats">
     <div class="stat"><span class="k">Launches</span><span class="v">—</span><span class="s">&nbsp;</span></div>
   </div>
-  <p class="window" id="window">&nbsp;</p>
 </section>
 
-<div class="grid">
+<div class="grid flush">
   <section>
     <h2>Posts</h2>
-    <p class="sub">Pure at 0:30 and posted, or held back as the comparison set. Newest first.</p>
+    <p class="sub">Pure at 0:30. Posted, or held back for the comparison. Newest first.</p>
     <div class="panel" id="posts"><p class="empty">Loading.</p></div>
-    <h2 class="gap">Why coins fail</h2>
-    <p class="sub">Failed checks among coins with real buyers, last 24 hours.</p>
-    <div class="panel reasons" id="reasons"><p class="empty">Loading.</p></div>
   </section>
-  <section>
+  <section id="tape">
     <h2>The tape</h2>
-    <p class="sub">Every coin judged at 0:30, newest first. A coin is dead on arrival with fewer than three outside buyers, or a market cap under $2.75K (the bonding curve's floor).</p>
+    <p class="sub">Every coin judged at 0:30, newest first. A coin is dead on arrival with fewer than three outside buyers, or a market cap under $2.75K (the bonding curve’s floor).</p>
     <div class="panel scroll">
       <table class="tape">
-        <thead><tr><th>Judged</th><th>Coin</th><th>Verdict</th><th class="hide-s">Why</th></tr></thead>
-        <tbody id="tape"><tr><td colspan="4" class="empty">Loading.</td></tr></tbody>
+        <thead><tr><th scope="col">Judged</th><th scope="col">Coin</th><th scope="col">Verdict</th><th scope="col" class="hide-s">Why</th></tr></thead>
+        <tbody id="tape-rows"><tr><td colspan="4" class="empty">Loading.</td></tr></tbody>
       </table>
     </div>
   </section>
@@ -77,6 +125,7 @@
 </main>
 <footer><div class="wrap">
   <span class="grow">No prices. Not a recommendation: do your own research. assay reads the chain and the web and never signs a transaction.</span>
+  <a href="/tutorials">Tutorials</a>
   <a href="https://github.com/meex-works/assay">Source (MIT)</a>
   <a href="https://github.com/meex-works/assay/blob/main/docs/verified.md">Verified on mainnet</a>
   <a href="/terms">Terms</a>

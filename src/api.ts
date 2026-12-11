@@ -1,4 +1,4 @@
-// Read-only JSON over the silent run's database, for the front end at assay.meex.work. A separate process from the run,
+// Read-only JSON over the silent run's database, for the front end at assayoffice.xyz. A separate process from the run,
 // so a busy site can never slow the poster. Listens on 127.0.0.1 only; reached through a Cloudflare Tunnel by
 // the site's Worker, which sends a shared key and caches every response for a few seconds.
 //
@@ -8,6 +8,8 @@ import { DatabaseSync } from "node:sqlite";
 import { secret } from "./keys.ts";
 import { mod } from "./config.ts";
 import { Q } from "./queries.ts";
+import { copies, type Copies, type CopyRow } from "./copies.ts";
+import { outcomes } from "./outcome.ts";
 
 const PORT = Number(process.env.PORT ?? mod.api.port);
 const KEY = secret("api");
@@ -67,17 +69,37 @@ function posts(limit: number) {
   }));
 }
 
-function coin(mint: string) {
+const outcomeOf = outcomes();
+
+// A picture's copies, summed up and kept a minute: a much-copied picture's coin pages poll every ten seconds, and its
+// read is thousands of rows on the API's one thread. The summary is small (a few dozen days), so 2,000 of them is cheap.
+const copySeen = new Map<string, { at: number; c: Copies | null }>();
+function copiesFor(sha: string, mint: string): Copies | null {
+  const t = Date.now(), hit = copySeen.get(sha);
+  let c = hit && t - hit.at < 60_000 ? hit.c : undefined;
+  if (c === undefined) {
+    c = copies(all(Q.copiesOf, sha) as CopyRow[], mint);
+    copySeen.delete(sha);
+    if (copySeen.size >= 2_000) copySeen.delete(copySeen.keys().next().value!);
+    copySeen.set(sha, { at: t, c });
+  }
+  return c && { ...c, isFirst: c.first.mint === mint };
+}
+
+async function coin(mint: string) {
   const l = one(Q.coinLaunch, mint);
   if (!l) return null;
   const c = one(Q.latestCheck, mint);
   const p = one(Q.postOf, mint);
   const early = one(Q.earlyBuyers, mint).n;
   return {
-    launch: { ...l, meta_json: undefined, meta: parse(l.meta_json), mayhem: !!l.mayhem, holder_reward: !!l.holder_reward },
+    launch: { ...l, meta_json: undefined, image_sha: undefined, meta: parse(l.meta_json), mayhem: !!l.mayhem, holder_reward: !!l.holder_reward },
     check: c ? { at: c.at_ms, pure: !!c.pure, ...parse(c.result_json) } : null,
     post: p ? { ...p, kind: p.channel_msg ? "posted" : p.state === "capped" ? "capped" : "control" } : null,
     timeline: timelineOf(mint), earlyBuyers: early,
+    // null when the picture couldn't be read (no metadata, or the image failed to load)
+    copies: l.image_sha ? copiesFor(l.image_sha, mint) : null,
+    outcome: await outcomeOf(mint),
   };
 }
 
@@ -109,7 +131,7 @@ const json = (res: any, status: number, body: unknown) => {
   res.end(JSON.stringify(body));
 };
 
-createServer((req, res) => {
+createServer(async (req, res) => {
   try {
     if (req.headers["x-assay-key"] !== KEY) return json(res, 401, { error: "unauthorized" });
     const u = new URL(req.url ?? "/", "http://x");
@@ -124,7 +146,7 @@ createServer((req, res) => {
     const m = /^\/api\/coin\/([^/]+)$/.exec(u.pathname);
     if (m) {
       if (!MINT.test(m[1])) return json(res, 400, { error: "not a mint address" });
-      const c = coin(m[1]);
+      const c = await coin(m[1]);
       return c ? json(res, 200, c) : json(res, 404, { error: "assay hasn't seen this mint" });
     }
     json(res, 404, { error: "not found" });

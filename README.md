@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://assay.meex.work"><img src=".github/assets/banner.png" alt="assay: evidence for the trenches. Every pump.fun launch, checked thirty seconds in; the pure ones are posted to Assay Office on Telegram, watched, and edited if that changes. No prices, ever." width="100%"></a>
+  <a href="https://assayoffice.xyz"><img src=".github/assets/banner.png" alt="assay: evidence for the trenches. Every pump.fun launch, checked thirty seconds in; the pure ones are posted to Assay Office on Telegram, watched, and edited if that changes. No prices, ever." width="100%"></a>
 </p>
 
 <p align="center">
@@ -7,14 +7,14 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-D9A441?labelColor=1A1D22" alt="MIT license"></a>
   <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-22.18%2B-D9A441?labelColor=1A1D22" alt="Node.js 22.18 or newer"></a>
   <a href="docs/verified.md"><img src="https://img.shields.io/badge/verified-on_mainnet-D9A441?labelColor=1A1D22" alt="Claims verified on mainnet"></a>
-  <a href="https://assay.meex.work"><img src="https://img.shields.io/badge/live-assay.meex.work-D9A441?labelColor=1A1D22" alt="Live at assay.meex.work"></a>
+  <a href="https://assayoffice.xyz"><img src="https://img.shields.io/badge/live-assayoffice.xyz-D9A441?labelColor=1A1D22" alt="Live at assayoffice.xyz"></a>
   <a href="https://t.me/assayoffice"><img src="https://img.shields.io/badge/@assayoffice-1A1D22?logo=telegram&logoColor=white" alt="Assay Office on Telegram"></a>
 </p>
 
 <p align="center">
-  <a href="https://assay.meex.work"><b>assay.meex.work</b></a> ·
-  <a href="https://assay.meex.work/how"><b>How it works</b></a> ·
-  <a href="https://assay.meex.work/overlay"><b>pump.fun overlay</b></a> ·
+  <a href="https://assayoffice.xyz"><b>assayoffice.xyz</b></a> ·
+  <a href="https://assayoffice.xyz/how"><b>How it works</b></a> ·
+  <a href="https://assayoffice.xyz/overlay"><b>pump.fun overlay</b></a> ·
   <a href="docs/tutorials/"><b>Tutorials</b></a> ·
   <a href="https://t.me/assayoffice"><b>Assay Office on Telegram</b></a>
 </p>
@@ -25,13 +25,13 @@ assay is curation for pump.fun coins, built on evidence instead of calls. It rea
 each one thirty seconds in, and posts the ones whose structure is honest (a small dev buy the dev still holds, no
 bundle, no known bad wallets among the first buyers, an original identity) to [Assay Office](https://t.me/assayoffice) on
 Telegram. Each post is watched for fifteen minutes and edited in place the moment that stops being true. It never shows
-a price. The same verdicts are on [assay.meex.work](https://assay.meex.work), in an overlay on pump.fun itself, and in a
+a price. The same verdicts are on [assayoffice.xyz](https://assayoffice.xyz), in an overlay on pump.fun itself, and in a
 read-only JSON API that scripts and agents can call. It's for traders who'd rather read evidence than a call, and for
 anyone who wants to run their own instance with their own keys.
 
 > [!NOTE]
 > **What's running and what's designed.** The [silent run](#how-it-works) (both feeds, the pure checklist, posting to
-> [Assay Office](https://t.me/assayoffice), the 15-minute watch, the [live site](https://assay.meex.work) and its JSON)
+> [Assay Office](https://t.me/assayoffice), the 15-minute watch, the [live site](https://assayoffice.xyz) and its JSON)
 > started on 4 November 2026 and is running. The [pump.fun overlay](#the-pumpfun-overlay) is built: a userscript, and the
 > same code as a browser extension. Everything under [The full design](#the-full-design) (the event bus, layers L1–L4,
 > lenses, the agent API, the launch kit) is a written design that isn't built yet. Each section says which it is.
@@ -40,7 +40,7 @@ anyone who wants to run their own instance with their own keys.
 |---|---|
 | [`src/`](src/) | The silent run: both feeds, the decoder, the pure checklist, the watch, the Telegram poster, the read-only API, the report and the doctor |
 | [`config/`](config/) | [`assay.yaml`](config/assay.yaml) (every switch), [`lenses/pure.yaml`](config/lenses/pure.yaml) (the checklist's thresholds), [`weights.yaml`](config/weights.yaml) (the full design's weights) |
-| [`web/`](web/) | [assay.meex.work](https://assay.meex.work): the static site and the code that serves it |
+| [`web/`](web/) | [assayoffice.xyz](https://assayoffice.xyz): the static site and the code that serves it |
 | [`overlay/`](overlay/) · [`extension/`](extension/) | The pump.fun overlay as a userscript, and the same code built as a browser extension |
 | [`docs/`](docs/) | Seven [tutorials](docs/tutorials/), the full design, and [`verified.md`](docs/verified.md): every claim about pump.fun checked on mainnet |
 | [`research/`](research/) | The scripts behind `verified.md` and the stream measurements |
@@ -115,7 +115,7 @@ New to this? **[Tutorial 1: your first dry run](docs/tutorials/01-quickstart.md)
 The verdicts are public. This needs nothing but `curl` and `jq`:
 
 ```sh
-curl -s https://assay.meex.work/api/coin/C3PKyYD4pr7f9XaN9C8f4tmrUNeZ9j6eh5M5g3TEpump \
+curl -s https://assayoffice.xyz/api/coin/C3PKyYD4pr7f9XaN9C8f4tmrUNeZ9j6eh5M5g3TEpump \
   | jq '{coin: .launch.symbol, pure: .check.pure,
          checklist: [.check.checks[].fact], timeline: [.timeline[].text]}'
 ```
@@ -167,7 +167,7 @@ flowchart LR
   D --> DB[("SQLite<br/>data/assay.db")]
   J --> DB
   WA --> DB
-  DB --> API["src/api.ts"] --> SITE["assay.meex.work"]
+  DB --> API["src/api.ts"] --> SITE["assayoffice.xyz"]
   DB --> R["npm run report"]
 ```
 
@@ -194,7 +194,7 @@ flowchart LR
    A bundle selling and a move that isn't demand go into the thread too. A coin whose market cap falls under $2.75K is
    edited to say it's dead, and its watch ends.
 8. **Everything is written to SQLite** for the week's analysis, and served read-only to the
-   [live site](https://assay.meex.work).
+   [live site](https://assayoffice.xyz).
 
 ### One coin's life
 
@@ -253,20 +253,20 @@ A price move appears only next to what made it, and only when what made it isn't
 of the buying since 0:30 came from independent wallets." It's named at 3×, 10×, 30× and 100×, and only when under 10%
 of the buying since the post was independent. It says the chart is fake, never that it's going up.
 
-**[assay.meex.work](https://assay.meex.work)** shows the same thing live: the last 24 hours' numbers, every post, why
+**[assayoffice.xyz](https://assayoffice.xyz)** shows the same thing live: the last 24 hours' numbers, every post, why
 coins fail, the tape of every coin judged, and a page per coin with its checklist, the post as sent, and its timeline.
 
 ### The pump.fun overlay
 
 <p align="center">
-  <a href="https://assay.meex.work/tutorials/overlay-highlight.mp4"><img src=".github/assets/overlay.png" alt="The assay panel on a pump.fun coin page, recorded live: PURE, the checklist at 0:30 with five passes and five facts, and since launch: still pure at 5:00, still pure at 15:00, watch ended with 17 independent buyers" width="100%"></a>
-  <br><sub>The panel, cropped from a live recording on pump.fun, 4 November 2026. <a href="https://assay.meex.work/tutorials/overlay-highlight.mp4">Watch the 48-second highlight</a>.</sub>
+  <a href="https://assayoffice.xyz/tutorials/overlay-highlight.mp4"><img src=".github/assets/overlay.png" alt="The assay panel on a pump.fun coin page, recorded live: PURE, the checklist at 0:30 with five passes and five facts, and since launch: still pure at 5:00, still pure at 15:00, watch ended with 17 independent buyers" width="100%"></a>
+  <br><sub>The panel, cropped from a live recording on pump.fun, 4 November 2026. <a href="https://assayoffice.xyz/tutorials/overlay-highlight.mp4">Watch the 48-second highlight</a>.</sub>
 </p>
 
 A userscript that puts the verdicts on pump.fun: a badge on every coin link (pure, broke, not pure, dead, few buyers,
 judging, not seen), the panel above on each coin page, and a toast when a coin is posted pure. It never reads or touches
 a wallet, shows no prices, and sends assay.meex.work nothing but the mint addresses on the page. Install it from
-**[assay.meex.work/overlay](https://assay.meex.work/overlay)** with Tampermonkey or Violentmonkey. The same code builds
+**[assayoffice.xyz/overlay](https://assayoffice.xyz/overlay)** with Tampermonkey or Violentmonkey. The same code builds
 as a Manifest V3 extension (`npm run extension`, [details](extension/)); until the store listings are up, Chrome, Edge
 and Brave can load the zip from the overlay page by hand.
 
@@ -283,7 +283,10 @@ answer cached at the edge for a few seconds. Times are Unix milliseconds (UTC). 
 | `/api/tape?limit=50` | every coin judged at 0:30, newest first, with the checks it failed (`limit` 1–200) | 5 s |
 | `/api/summary` | the last 24 hours: launches, the share both feeds saw, judged, dead, pure, why coins fail, posted against comparison-set breaks, median edit time | 15 s |
 
-A judged coin's check also carries `mcUsd`, the market cap the dead rule read at 0:30. Errors are JSON,
+A judged coin's check also carries `mcUsd`, the market cap the dead rule read at 0:30. A coin also carries `copies`
+(every launch on record with the same picture: the first one, how many, by how many creators, and launches per UTC day;
+`null` when the picture couldn't be read) and `outcome` (`state`: `graduated`, `open`, `missing` or `unread`, read from
+the chain on demand and rationed, with `readMs`, when it was read). Errors are JSON,
 `{"error": "..."}`: 400 for something that isn't a mint, 404 for a mint assay hasn't seen. The agent API in
 [the full design](docs/api.md) (point-in-time queries, an MCP server, webhooks) isn't built yet.
 
@@ -354,17 +357,17 @@ Step by step, in order. Each one ends with a check that it worked.
 
 | | | | video |
 |---|---|---|---|
-| 1 | [Your first dry run](docs/tutorials/01-quickstart.md) | install, keys, doctor, watch it judge live launches without posting | [▶ 1:12](https://assay.meex.work/tutorials/01-quickstart.mp4) |
+| 1 | [Your first dry run](docs/tutorials/01-quickstart.md) | install, keys, doctor, watch it judge live launches without posting | [▶ 1:12](https://assayoffice.xyz/tutorials/01-quickstart.mp4) |
 | 2 | [Getting the keys](docs/tutorials/02-keys.md) | gRPC, RPC and websocket providers, what each costs, how to test them | |
-| 3 | [Your Telegram channel](docs/tutorials/03-telegram.md) | the bot, the channel, the discussion group, admin rights, the first real post | [▶ 1:18](https://assay.meex.work/tutorials/03-telegram.mp4) |
+| 3 | [Your Telegram channel](docs/tutorials/03-telegram.md) | the bot, the channel, the discussion group, admin rights, the first real post | [▶ 1:18](https://assayoffice.xyz/tutorials/03-telegram.mp4) |
 | 4 | [Configuration](docs/tutorials/04-configuration.md) | every switch and threshold, overrides, and recipes for common setups | |
-| 5 | [Running it on a server](docs/tutorials/05-server.md) | a Linux server, systemd, logs, updates, backups | [▶ 1:15](https://assay.meex.work/tutorials/05-server.mp4) |
-| 6 | [The website](docs/tutorials/06-website.md) | the read-only API and your own copy of the site, on your own domain | [▶ 1:27](https://assay.meex.work/tutorials/06-website.mp4) |
+| 5 | [Running it on a server](docs/tutorials/05-server.md) | a Linux server, systemd, logs, updates, backups | [▶ 1:15](https://assayoffice.xyz/tutorials/05-server.mp4) |
+| 6 | [The website](docs/tutorials/06-website.md) | the read-only API and your own copy of the site, on your own domain | [▶ 1:27](https://assayoffice.xyz/tutorials/06-website.mp4) |
 | 7 | [Operating it](docs/tutorials/07-operating.md) | the report, reading the numbers, the database, troubleshooting | |
 
-[![Watch tutorial 1: your first dry run](docs/img/tutorials/01-quickstart.png)](https://assay.meex.work/tutorials/01-quickstart.mp4)
+[![Watch tutorial 1: your first dry run](docs/img/tutorials/01-quickstart.png)](https://assayoffice.xyz/tutorials/01-quickstart.mp4)
 
-All four walkthroughs on one page: **[assay.meex.work/tutorials](https://assay.meex.work/tutorials)**.
+All four walkthroughs on one page: **[assayoffice.xyz/tutorials](https://assayoffice.xyz/tutorials)**.
 
 ## The full design
 
@@ -388,7 +391,7 @@ itself.
 | lenses: the same facts read for different risk profiles | designed (lens files exist) | [lenses](docs/lenses.md) |
 | wallet reputation: predators, dispersers, snipers | dispersers + the mayhem agent running; the rest designed | [signals](docs/signals.md#6-wallet-reputation) |
 | the agent API, MCP server, point-in-time queries | designed (the site's [read-only JSON](#the-json-api) is running) | [api](docs/api.md) |
-| the pump.fun overlay | **userscript running** ([install](https://assay.meex.work/overlay)); the browser extension built, store listings pending | [overlay](overlay/) · [design](docs/overlay.md) |
+| the pump.fun overlay | **userscript running** ([install](https://assayoffice.xyz/overlay)); the browser extension built, store listings pending | [overlay](overlay/) · [design](docs/overlay.md) |
 | the launch kit for creators | designed | [launch kit](docs/launch-kit.md) |
 
 **The rule behind all of it:** weigh every signal by what it costs to fake. Ten thousand followers are cheap; a

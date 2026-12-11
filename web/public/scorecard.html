@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scorecard · Assay Office</title>
+<meta name="description" content="Did the verdict at thirty seconds know anything? Each check set against how the coin ended, with the counts and ranges.">
+<link rel="canonical" href="https://assayoffice.xyz/scorecard">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://assayoffice.xyz/scorecard">
+<meta property="og:title" content="Scorecard · Assay Office">
+<meta property="og:description" content="Did the verdict at thirty seconds know anything? Each check set against how the coin ended, with the counts and ranges.">
+<meta property="og:image" content="https://assayoffice.xyz/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#15181c">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body data-page="scorecard">
+<header class="top"><div class="wrap">
+  <a class="brand" href="/"><img src="/logo-256.png" alt="" width="34" height="34"><b>Assay Office</b></a>
+  <span class="live" id="live" title="Feed status"><i></i><span>connecting</span></span>
+  <button class="menu" type="button" aria-label="Menu" aria-expanded="false" aria-controls="nav"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <nav aria-label="Main" id="nav">
+    <a href="/scorecard" aria-current="page">Scorecard</a>
+    <a href="/#tape">Tape</a>
+    <a href="/overlay">Overlay</a>
+    <a href="/how">How it works</a>
+    <a class="icon" href="https://t.me/assayoffice" aria-label="Telegram"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 4 3 11l6 2 2 6 3-4 5 4z"/></svg></a>
+    <a class="icon" href="https://github.com/meex-works/assay" aria-label="GitHub"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 19c-4 1.5-4-2-6-2.5m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1-.3-3.4 1.3a11.7 11.7 0 0 0-6.2 0C6.6 2.3 5.6 2.6 5.6 2.6a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4.2 9c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2v3.5"/></svg></a>
+  </nav>
+  <form class="search" role="search" data-go><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input name="q" placeholder="Paste a mint" aria-label="Look up a coin by its mint or pump.fun link" autocomplete="off" spellcheck="false"></form>
+</div></header>
+<main class="wrap">
+<section class="sc-hero">
+  <span class="kicker" id="sc-kicker">Scorecard</span>
+  <h1>Did the verdict at 0:30 <em>know anything?</em></h1>
+  <p class="lede">Every coin is judged thirty seconds after launch, and that verdict is never changed. Once a coin is at least three days old we read the chain: had it graduated off the bonding curve? This page sets the two side by side, check by check. Graduating is what we can measure. It isn’t the same as safe, and nothing here is a price.</p>
+</section>
+
+<section class="stats four" id="sc-tiles" aria-label="What was scored">
+  <div class="stat"><span class="k">Judged at 0:30</span><span class="v">—</span><span class="s">&nbsp;</span></div>
+</section>
+
+<section class="section" aria-labelledby="by-check">
+  <div class="section-head">
+    <div><h2 id="by-check">Check by check</h2><p class="sub">How often coins graduated when a check passed, against when it failed. Ratio = passed ÷ failed.</p></div>
+    <div class="legend" id="sc-legend">
+      <span><svg width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="5.5" fill="#d9a441"/></svg>passed</span>
+      <span><svg width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="5" fill="#1c2025" stroke="#bdb6a8" stroke-width="2"/></svg>failed</span>
+      <span><svg width="22" height="10" aria-hidden="true"><line x1="1" x2="21" y1="5" y2="5" stroke="#bdb6a8" stroke-width="2" stroke-linecap="round"/></svg>95% range</span>
+      <span><svg width="10" height="16" aria-hidden="true"><line x1="5" x2="5" y1="0" y2="16" stroke="#868d97" stroke-dasharray="3 3"/></svg><span id="sc-ref">all coins</span></span>
+    </div>
+  </div>
+  <div class="panel">
+    <table class="sc">
+      <thead><tr><th scope="col">Check</th><th scope="col">Passed:<br>graduated</th><th scope="col">Failed:<br>graduated</th><th scope="col">Ratio</th><th scope="col" class="plot-h" id="sc-axis"><span class="visually-hidden">Graduated, with the 95% range</span></th></tr></thead>
+      <tbody id="sc-rows"><tr><td colspan="5" class="empty">Loading.</td></tr></tbody>
+    </table>
+  </div>
+</section>
+
+<section class="panel-gold callout" id="callout" aria-label="What it shows">
+  <div><span class="kicker">What it shows</span><span class="serif">Graduation follows who’s behind a coin.</span></div>
+  <div>
+    <p id="co-who">Coins from creators who weren’t launching in bulk, and coins whose dev kept half their buy or more, graduated <b>2.6 to 2.8 times</b> as often as coins that failed those checks. With thousands of coins on each side, those two carry the signal.</p>
+    <p id="co-ins">Coins with known insiders among the first buyers graduated <b>2.2 times</b> as often as coins without<span data-made="2026-12-11T01:32:15.562Z"> (2.6× before 24 Nov, 1.4× after)</span>. Insiders push coins over the line, which is why graduating isn’t the same as safe.</p>
+    <p id="co-pure">All checks together, the pure verdict, made no measurable difference yet: 4.5% of 201 coins against 5.4% for the rest.</p>
+  </div>
+</section>
+
+<div class="split">
+  <section class="panel" aria-labelledby="weekly">
+    <div><h2 id="weekly">Week by week</h2><p class="sub" id="weekly-sub">Share that graduated by the time the chain was read, by the week a coin launched (weeks start Monday, UTC). Earlier weeks had longer to graduate.</p></div>
+    <div id="sc-weeks"></div>
+    <p class="notice" data-made="2026-12-11T01:32:15.562Z">After 24 Nov a smaller share of launches had real buyers at 0:30: about 4%, down from 12%. Later weeks score a narrower set of coins, so the rise is not the market. The two strongest checks hold on both sides: not a serial creator 2.6× before and 2.8× after, dev kept half their buy 2.3× and 2.6×.</p>
+  </section>
+  <section class="panel" aria-labelledby="posted">
+    <div class="iv-label"><span class="kicker quiet">Posted against held back</span><h2 id="posted" class="serif">—</h2><p class="sub" id="vs-sub">&nbsp;</p></div>
+    <div class="legend"><span><svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="#d9a441"/></svg>posted</span><span><svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="#5b93c7"/></svg>held back</span></div>
+    <div class="iv-label"><span>Broke within five minutes</span><span class="small" id="iv-broke-t">&nbsp;</span><div id="iv-broke"></div></div>
+    <div class="iv-label"><span>Graduated</span><span class="small" id="iv-grad-t">&nbsp;</span><div id="iv-grad"></div></div>
+    <p class="small" id="vs-note">&nbsp;</p>
+  </section>
+</div>
+
+<section class="split" aria-labelledby="left-out">
+  <div class="block">
+    <h2 id="left-out">What’s left out, and why</h2>
+    <ul class="plain">
+      <li><b>Coins without real buyers at 0:30.</b> Dead coins (under three outside buyers, or a market cap under $2.75K) aren’t checked at all, and coins with fewer than ten independent buyers are too thin to call.</li>
+      <li><b>Coins judged while our trade feed was down.</b> <span id="dark-text">&nbsp;</span></li>
+      <li><b>Coins under three days old.</b> They’re scored once they’re old enough.</li>
+    </ul>
+  </div>
+  <div class="panel card tight links">
+    <span class="kicker quiet">Check our work</span>
+    <a class="more" href="/how">How the checks work →</a>
+    <a class="more" href="/scorecard.json" download>Download scorecard.json →</a>
+    <a class="more" href="https://github.com/meex-works/assay/blob/main/scripts/scorecard.ts">The code that scores it (GitHub) →</a>
+  </div>
+</section>
+
+<section class="feedback" aria-label="Feedback">
+  <p>Disagree with a rule or finding? Let's chat.</p>
+  <div class="fb-links">
+    <a class="fb" href="https://x.com/meexworks" rel="noopener">Chat on X</a>
+    <a class="fb" href="https://t.me/meexworks" rel="noopener">Chat on Telegram</a>
+  </div>
+</section>
+</main>
+<footer><div class="wrap">
+  <span class="grow">No prices. Not a recommendation: do your own research. assay reads the chain and the web and never signs a transaction.</span>
+  <a href="/tutorials">Tutorials</a>
+  <a href="https://github.com/meex-works/assay">Source (MIT)</a>
+  <a href="https://github.com/meex-works/assay/blob/main/docs/verified.md">Verified on mainnet</a>
+  <a href="/terms">Terms</a>
+  <a href="/privacy">Privacy</a>
+  <a href="/.well-known/security.txt">security.txt</a>
+  <span>© 2026 SHYGUY LLC</span>
+</div></footer>
+<script src="/app.js" defer></script>
+</body>
+</html>

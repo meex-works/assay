@@ -3,10 +3,10 @@ main = "src/worker.mjs"
 compatibility_date = "2026-10-01"
 workers_dev = false
 # secret: API_KEY (the same key as ASSAY_API_KEY on the server), set with `wrangler secret put API_KEY`
-routes = [{ pattern = "assay.meex.work", custom_domain = true }]   # your domain (a zone in your Cloudflare account)
+routes = [{ pattern = "assayoffice.xyz", custom_domain = true }, { pattern = "assay.meex.work", custom_domain = true }]   # the site, then the old address (see worker.mjs)
 
 [vars]
-SITE_ORIGIN = "https://assay.meex.work"        # the site's own address
+SITE_ORIGIN = "https://assayoffice.xyz"        # the site's own address
 API_ORIGIN = "https://assay-api.meex.work"     # the tunnel hostname in front of src/api.ts
 
 [assets]

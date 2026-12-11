@@ -189,7 +189,7 @@ const iso = (ms: number) => new Date(ms).toISOString().slice(0, 16) + "Z";
 const out = {
   made: new Date().toISOString(), backupTaken: iso(taken), takenFrom: TAKEN != null ? "--taken" : "_backup", minAgeDays: MIN_AGE, controlShare: share,
   window: { from: rows.length ? iso(rows[0].seen_ms) : null, to: iso(taken - MIN_AGE * DAY) },
-  judged: rows.length, aliveAt30s: coins.length, darkHoursLeftOut: ranges.map(([a, b]) => [iso(a), iso(b)]), darkCoinsLeftOut: coins.length - pop.length,
+  judged: seenMint.size, aliveAt30s: coins.length, darkHoursLeftOut: ranges.map(([a, b]) => [iso(a), iso(b)]), darkCoinsLeftOut: coins.length - pop.length,
   population: pop.length, outcomes: { graduated: pop.filter((c) => known.get(c.mint) === "graduated").length, open: pop.filter((c) => known.get(c.mint) === "open").length, missing: pop.filter((c) => known.get(c.mint) === "missing").length },
   overall: rate(pop), pure: rate(pure), notPure: rate(notPure), pureLift: rate(pure).rate != null && rate(notPure).rate ? +((rate(pure).rate as number) / (rate(notPure).rate as number)).toFixed(2) : null,
   byCheck, posted: group(postedRows), control: group(controlRows), neither: posts.length - postedRows.length - controlRows.length,

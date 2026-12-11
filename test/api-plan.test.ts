@@ -49,6 +49,7 @@ test("the queries that ran for minutes now read an index", () => {
   uses("timelineOf", "timeline_mint (mint=?)");
   uses("lastMetric", "metrics_at");
   uses("tape", "checks_at");
+  uses("copiesOf", "launches_image (image_sha=?)");                   // first seen: one picture's launches, not all of them
 });
 
 test("the engine's resume reads the last 30 minutes through launches_seen, not a scan (src/run.ts:142)", () => {

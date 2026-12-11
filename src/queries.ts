@@ -18,7 +18,9 @@ export const Q = {
   timelineOf: `SELECT at_ms, kind, text FROM timeline WHERE mint = ? ORDER BY at_ms`,
   posts: `SELECT p.mint, p.posted_ms, p.channel_msg, p.state, p.broke_ms, p.broke_reason, p.events, l.symbol, l.name, l.seen_ms
     FROM posts p JOIN launches l USING (mint) WHERE p.state != 'capped' ORDER BY p.posted_ms DESC LIMIT ?`,
-  coinLaunch: `SELECT mint, sig, slot, seen_ms, creator, signer, name, symbol, uri, quote_mint, mayhem, holder_reward, creator_fee_bps, depth, meta_json FROM launches WHERE mint = ?`,
+  coinLaunch: `SELECT mint, sig, slot, seen_ms, creator, signer, name, symbol, uri, quote_mint, mayhem, holder_reward, creator_fee_bps, depth, image_sha, meta_json FROM launches WHERE mint = ?`,
+  // every launch with the same picture, for "first seen" (src/copies.ts); a few thousand rows at most, through launches_image
+  copiesOf: `SELECT mint, symbol, name, seen_ms, creator FROM launches WHERE image_sha = ? ORDER BY seen_ms`,
   latestCheck: `SELECT at_ms, pure, result_json FROM checks WHERE mint = ? ORDER BY at_ms DESC LIMIT 1`,
   postOf: `SELECT posted_ms, channel_msg, text, state, broke_ms, broke_reason FROM posts WHERE mint = ?`,
   earlyBuyers: `SELECT COUNT(*) n FROM early_buyers WHERE mint = ?`,
