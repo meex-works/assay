@@ -45,13 +45,13 @@
 
   <h2>The checklist, at 0:30</h2>
   <ul>
-    <li><strong>Dev buy:</strong> the creator bought 5% of supply or less, and still holds it.</li>
+    <li><strong>Dev buy:</strong> the creator bought 5% of supply or less, and kept at least half of it.</li>
     <li><strong>No bundle:</strong> no group among the first buyers that was funded by the creator, funded by one wallet, created in the last hour and bought in the launch's first slots, or funded within minutes of each other, holding 3% or more.</li>
     <li><strong>No known bad actors:</strong> no early buyers funded by a wallet that has funded early buyers in other coins.</li>
-    <li><strong>Clean creator:</strong> not a creator, or a signing wallet, with several other launches in the last day.</li>
+    <li><strong>Clean creator:</strong> not a creator, or a signing wallet, with three or more other launches in the last day.</li>
     <li><strong>Original:</strong> no earlier coin with the same metadata, the same image, or the same name or ticker in the last day.</li>
     <li><strong>Honest links and config:</strong> linked accounts exist, and any promise of holder rewards matches the launch's settings.</li>
-    <li><strong>Alive:</strong> at least ten buyers from independent funding sources. This only keeps the channel readable; it's never shown.</li>
+    <li><strong>Alive:</strong> at least ten buyers from independent funding sources. This only keeps the channel readable; it's never shown in a post.</li>
   </ul>
   <p>pump.fun's own mayhem agent, which buys most mayhem coins in their first seconds, is known by address and never counts against a coin.</p>
 
@@ -64,8 +64,20 @@
   <h2>The comparison set</h2>
   <p>One pure coin in five is watched exactly the same way but never posted. Comparing the two answers a question the channel has to face: does posting a coin draw the bundles that kill it?</p>
 
+  <h2 id="scorecard">The scorecard</h2>
+  <p>The verdict at 0:30 is written before anyone knows how a coin ends. The <a href="/scorecard">scorecard</a> tests it against one outcome the chain records: did the coin graduate, finishing its bonding curve so pump.fun moved it to its AMM? Graduating isn't the same as good, or safe. It's an outcome the verdict couldn't have known.</p>
+  <ul>
+    <li><strong>Which coins:</strong> every coin that wasn't dead at 0:30 and had ten or more independent buyers, once it's at least three days old. Each coin counts once.</li>
+    <li><strong>The outcome:</strong> read from the chain when the scorecard is made. A coin still on its curve is read again for the next one. A coin whose curve can't be found is left out of the rates.</li>
+    <li><strong>Each check:</strong> the share that graduated when it passed, against when it failed. The ratio is passed ÷ failed. A check that is only recorded when it fails compares the coins that didn't fail it.</li>
+    <li><strong>The ranges:</strong> every rate carries its 95% range. Fewer coins, wider range: when a check's two ranges overlap, its ratio could be chance.</li>
+    <li><strong>Posted against held back:</strong> the comparison set is picked by a hash of the mint, never by anything about the coin. Pure coins that weren't posted for another reason, such as the hourly cap, are in neither group. Breaks count every watched coin; graduation counts those at least three days old.</li>
+    <li><strong>Gaps:</strong> while our trade feed was down, every coin read dead at 0:30. Those hours are found from the data and left out: under 100 launches, or a far smaller share of coins with real buyers than the hours around them. The long one ran from 9 Nov, 21:00 UTC to 24 Nov, 10:00 UTC, and scorecard.json lists every gap it leaves out.</li>
+  </ul>
+  <p>Each scorecard says when it was made and which launches it covers. Its file can be <a href="/scorecard.json" download>downloaded</a>, and <a href="https://github.com/meex-works/assay/blob/main/scripts/scorecard.ts">the code that makes it</a> is public.</p>
+
   <h2>What assay doesn't do</h2>
-  <p>No prices, no market caps, no predictions, no recommendations. No contracts, no wallets, no signing. The weights and thresholds are public, in <a href="https://github.com/meex-works/assay/blob/main/config/lenses/pure.yaml">pure.yaml</a>, and every claim about pump.fun's mechanics was <a href="https://github.com/meex-works/assay/blob/main/docs/verified.md">checked against mainnet</a>.</p>
+  <p>No coin prices, no predictions, no recommendations. No contracts, no wallets, no signing. The weights and thresholds are public, in <a href="https://github.com/meex-works/assay/blob/main/config/lenses/pure.yaml">pure.yaml</a>, and every claim about pump.fun's mechanics was <a href="https://github.com/meex-works/assay/blob/main/docs/verified.md">checked against mainnet</a>.</p>
 </article>
 <section class="feedback" aria-label="Feedback">
   <p>Disagree with a rule or finding? Let's chat.</p>
