@@ -62,8 +62,9 @@ test("a quiet copy restores to the same database: rows, rowids, schema, keys, in
     const r = py(["scripts/restore.py", out, restored, "--cache-mb", "64"]);
     assert.equal(r.status, 0, r.stderr + r.stdout);
     const nw = new DatabaseSync(restored);
-    const master = (d: DatabaseSync) => JSON.stringify(d.prepare(`SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name`).all());
+    const master = (d: DatabaseSync) => JSON.stringify(d.prepare(`SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name != '_backup' ORDER BY type, name`).all());
     assert.equal(master(nw), master(db));
+    assert.equal(JSON.parse((nw.prepare(`SELECT value FROM _backup WHERE key = 'taken_ms'`).get() as any).value), m.taken_ms, "the manifest comes along");
     for (const t of TABLES) assert.equal(dump(nw, t), dump(db, t), `table ${t}`);
     assert.equal((nw.prepare(`SELECT COUNT(*) n FROM trades`).get() as any).n, 0);
     // generated columns, keys and the indexes the API relies on all work on the rebuilt file
@@ -78,38 +79,46 @@ test("a quiet copy restores to the same database: rows, rowids, schema, keys, in
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("a copy taken while assay writes is one moment: no launch without its check, no check without its launch", async () => {
+// 12-10: one long read over every table held SQLite's write-ahead log open for 9.5 minutes on the live server, the log grew
+// inside assay's memory and its trade stream stalled for ~5 minutes. The copy now reads in short chunks, dependents first.
+test("a copy taken while assay writes: assay can checkpoint throughout, every copied check has its launch, and the copy ends", async () => {
   const dir = mkdtempSync(join(tmpdir(), "assay-bk-"));
   try {
     const { db, path } = build(dir, 30_000);
     const out = join(dir, "assay-backup.db");
-    // the writer adds a launch and its check in one transaction, as fast as it can, for as long as the copy runs
     const child = spawn("python3", ["scripts/backup.py", "--db", path, "--out", out, "--pause-ms", "20", "--min-free-gb", "0"], { cwd: ROOT });
-    let stdout = "", stderr = "", done = false, written = 0;
-    child.stdout.on("data", (d) => (stdout += d));
+    let stderr = "", done = false, written = 0;
+    const tries: [number, boolean][] = [];   // [when, did the checkpoint get all the way through]
     child.stderr.on("data", (d) => (stderr += d));
     const exited = new Promise<number>((res) => child.on("close", (c) => { done = true; res(c ?? -1); }));
     const L = db.prepare(`INSERT INTO launches (mint, seen_ms) VALUES (?, ?)`), C = db.prepare(`INSERT INTO checks (mint, at_ms, stage, pure) VALUES (?, ?, 't30', 0)`);
-    // a deadline, because a copy that isn't one read never finishes: it keeps chasing the writer's new rows
+    const ckpt = db.prepare(`PRAGMA wal_checkpoint(TRUNCATE)`);
+    // a deadline, because a copy that chases the writer's new rows never finishes
     const deadline = Date.now() + 45_000;
     while (!done && Date.now() < deadline) {
-      db.exec("BEGIN IMMEDIATE");
-      L.run(`live${written}`, written); C.run(`live${written}`, written);
-      db.exec("COMMIT");
+      // like assay: a launch, and in a later transaction its check
+      db.exec("BEGIN IMMEDIATE"); L.run(`live${written}`, written); db.exec("COMMIT");
+      db.exec("BEGIN IMMEDIATE"); C.run(`live${written}`, written); db.exec("COMMIT");
       written++;
+      if (written % 10 === 0 && !done) tries.push([Date.now(), (ckpt.get() as any).busy === 0]);
       await new Promise((r) => setTimeout(r, 2));
     }
     if (!done) child.kill();
     const code = await exited;
-    assert.ok(Date.now() < deadline, "the copy never finished: it is chasing the writer, so it isn't one read");
+    assert.ok(Date.now() < deadline, "the copy never finished: it is chasing the writer");
     assert.equal(code, 0, stderr);
     assert.ok(written > 20, `the writer only got ${written} transactions in; the test proves nothing`);
     const copy = new DatabaseSync(out, { readOnly: true });
     const n = (sql: string) => (copy.prepare(sql).get() as any).n;
-    const launches = n(`SELECT COUNT(*) n FROM launches WHERE mint LIKE 'live%'`), checks = n(`SELECT COUNT(*) n FROM checks WHERE mint LIKE 'live%'`);
-    assert.equal(launches, checks, "the copy caught a launch without its check (or the reverse): not one moment");
-    assert.equal(n(`SELECT COUNT(*) n FROM launches l LEFT JOIN checks c USING (mint) WHERE l.mint LIKE 'live%' AND c.mint IS NULL`), 0);
-    assert.ok(launches < written, "the copy should stop at the moment it started, before the writer finished");
+    // only checkpoints tried while the tables were being read count: python's start and the copy's own checks don't hold the log
+    const spans = Object.values(JSON.parse((copy.prepare(`SELECT value FROM _backup WHERE key = 'copied_ms'`).get() as any).value)) as [number, number][];
+    const from = Math.min(...spans.map((s) => s[0])), to = Math.max(...spans.map((s) => s[1]));
+    const during = tries.filter(([t]) => t >= from && t <= to);
+    assert.ok(during.length > 3, `only ${during.length} checkpoints were tried during the copy; the test proves nothing`);
+    assert.ok(during.some(([, clean]) => clean), `no full checkpoint got through during the copy (${during.length} tried): a long read is holding the log`);
+    assert.equal(n(`SELECT COUNT(*) n FROM checks c LEFT JOIN launches l USING (mint) WHERE l.mint IS NULL`), 0, "a copied check without its launch");
+    assert.equal(n(`SELECT COUNT(*) n FROM early_buyers e LEFT JOIN launches l USING (mint) WHERE l.mint IS NULL`), 0);
+    assert.ok(n(`SELECT COUNT(*) n FROM launches WHERE mint LIKE 'live%'`) < written, "the copy should stop at each table's end as its copy began");
     copy.close();
     db.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }

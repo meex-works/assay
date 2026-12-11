@@ -5,8 +5,8 @@
 
 It creates every table from the schema saved inside the copy (keys, generated columns and WITHOUT ROWID included, so
 tables left out of the copy, like trades, come back empty), puts each table's rows back with their original rowids,
-builds the indexes last, then checks the result (quick_check + row counts against the copy's manifest). The new file
-must not exist yet. To put it in service: stop assay-api and assay-silent, move the old data/assay.db (and its -wal and
+builds the indexes last, keeps the copy's manifest as a table `_backup`, then checks the result (quick_check + row
+counts against the manifest). The new file must not exist yet. To put it in service: stop assay-api and assay-silent, move the old data/assay.db (and its -wal and
 -shm) aside, move the new file to data/assay.db, start assay-silent, wait for "resumed", start assay-api.
 A big cache keeps the key indexes in memory while the rows go in; give it about a quarter of the machine's RAM.
 """
@@ -22,7 +22,7 @@ def main():
     if os.path.exists(a.out):
         sys.exit(f"restore: {a.out} already exists; refusing to touch it")
     t0 = time.time()
-    db = sqlite3.connect(a.out, isolation_level=None)
+    db = sqlite3.connect(a.out, isolation_level=None, uri=True)   # uri=True: the read-only attach below is a URI
     db.execute(f"PRAGMA cache_size = -{a.cache_mb * 1024}")
     db.execute("PRAGMA journal_mode = OFF")
     db.execute("PRAGMA synchronous = OFF")
@@ -48,6 +48,8 @@ def main():
     for ty, name, _, sql in schema:
         if ty in ("index", "view", "trigger") and sql:
             db.execute(sql)
+    # the copy's manifest comes along (assay ignores the table): it says when the data was taken (scripts/scorecard.ts)
+    db.execute("CREATE TABLE _backup AS SELECT * FROM b._backup")
     db.execute("COMMIT")
     db.execute("DETACH DATABASE b")
     db.execute("PRAGMA journal_mode = WAL")   # how assay runs it
