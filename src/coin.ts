@@ -6,6 +6,7 @@ import { bumpEarly, funderCoins, getHub, getWallet, insEarly, setFunder, setHub 
 import type { Meta } from "./meta.ts";
 import { mcUsd } from "./price.ts";
 import { Lookups } from "./lookups.ts";
+import { clockOf } from "./clock.ts";
 
 export type Holder = { wallet: string; firstMs: number; firstSlotOffset: number; bought: bigint; sold: bigint; peak: bigint; buyQuote: bigint };
 
@@ -68,13 +69,16 @@ export class Coin {
   tracing = false;            // funder lookups started for this coin's early buyers
   evaluated = false;
   devWallets: Set<string>;
+  feedMs: number | null = null;   // when the trade feed reached the launch (src/clock.ts): trades are timed from here
 
   constructor(l: Launch) {
     this.launch = l;
     this.devWallets = new Set([l.creator, l.signer]);
   }
 
-  age(ms = Date.now()) { return ms - this.launch.seenMs; }
+  /** The time trades are measured from (src/clock.ts). */
+  clock() { return clockOf({ seenMs: this.launch.seenMs, feedMs: this.feedMs }); }
+  age(ms = Date.now()) { return ms - this.clock(); }
   share(tokens: bigint) { return Number((tokens * 1_000_000n) / this.launch.supply) / 1_000_000; }
   net(w: string) { const h = this.holders.get(w); return h ? h.bought - h.sold : 0n; }
 
@@ -85,7 +89,7 @@ export class Coin {
     if (!h) {
       h = { wallet: t.user, firstMs: t.seenMs, firstSlotOffset: t.slot - this.launch.slot, bought: 0n, sold: 0n, peak: 0n, buyQuote: 0n };
       this.holders.set(t.user, h);
-      if (!replay && t.isBuy && t.seenMs - this.launch.seenMs <= cfg.earlyWindow && !KNOWN[t.user]) {
+      if (!replay && t.isBuy && t.seenMs - this.clock() <= cfg.earlyWindow && !KNOWN[t.user]) {
         insEarly.run(this.launch.mint, t.user, t.seenMs, h.firstSlotOffset);
         bumpEarly.run(t.user);
       }
@@ -97,7 +101,7 @@ export class Coin {
 
   /** Buyers other than the dev and known program agents. */
   buyers(until = Infinity): Holder[] {
-    return [...this.holders.values()].filter((h) => h.bought > 0n && !this.devWallets.has(h.wallet) && !KNOWN[h.wallet] && h.firstMs - this.launch.seenMs <= until);
+    return [...this.holders.values()].filter((h) => h.bought > 0n && !this.devWallets.has(h.wallet) && !KNOWN[h.wallet] && h.firstMs - this.clock() <= until);
   }
   early(): Holder[] { return this.buyers(cfg.earlyWindow); }
   devNet(): bigint { let n = 0n; for (const w of this.devWallets) n += this.net(w); return n; }

@@ -8,7 +8,8 @@ import { createHash } from "node:crypto";
 export const isControl = (mint: string, share: number) => createHash("sha256").update(mint).digest()[0] < 256 * share;
 
 // posted: it reached the channel. control: held back by the hash. capped: still marked capped (the hourly limit).
-// unposted: not held back and never sent (the hourly limit before it broke or died, or posting was off). Only posted
+// unposted: not held back and never sent (the hourly limit before it broke or died, or posting was off). A coin judged
+// over a minute late (the trade feed was behind) gets no post row in either group: a `judged_late` gap. Only posted
 // and control are compared; the other two are in neither group.
 export type Kind = "posted" | "control" | "capped" | "unposted";
 export function kindOf(p: { mint: string; channel_msg: unknown; state: string }, share: number): Kind {

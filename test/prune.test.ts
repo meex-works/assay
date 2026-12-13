@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { firstKeep, PRUNE_CHUNK_SQL, TRADE_AT_SQL, TRADE_BOUNDS_SQL } from "../src/prune.ts";
+import { firstKeep, pacedPrune, PRUNE_CHUNK_SQL, TRADE_AT_SQL, TRADE_BOUNDS_SQL } from "../src/prune.ts";
 
 const REAL = [
   { sig: "5Xkid5p5c79ywrELAQEohRik6rdY4DKFtmU4jxUzirJViLSB4ZMaU1qmDxRA6cysQEQAeDg6EvWntS3scxGK8CGz", mint: "GsgaRniiXVaYWuzcB4jLGoU8fnTzZaCVSa2rmwU8pump", slot: 479540733, seen_ms: 1796850185145, user: "BwWK17cbHxwWBKZkUYvzxLcNQ1YVyaFezduWbtm2de6s", is_buy: 1, tokens: "579027956715", quote: "19376213", price: 0.00003887261313462925, ix: "buy" },
@@ -73,4 +73,49 @@ test("the bounds query takes SQLite's min/max shortcut: two searches, no full sc
   const plan = (t.db.prepare(`EXPLAIN QUERY PLAN ${TRADE_BOUNDS_SQL}`).all() as { detail: string }[]).map((r) => r.detail).join(" | ");
   assert.doesNotMatch(plan, /SCAN trades/, plan);          // the one-SELECT form plans "SCAN trades USING COVERING INDEX …"
   assert.match(plan, /SEARCH trades.*SEARCH trades/, plan);
+});
+
+// ── the paced prune (12-13): the hourly run held the thread 3–4 minutes and the trade stream fell minutes behind ──────
+/** A fake clock: each chunk takes `cost(i)` ms and deletes up to 100 of `rows`; sleeps advance the clock. */
+function fake(rows: number, cost: (i: number) => number) {
+  let t = 0, i = 0, left = rows, busy = 0;
+  const rests: number[] = [];
+  const chunk = () => { const c = cost(i++); t += c; busy += c; const n = Math.min(100, left); left -= n; return n; };
+  const o = { now: () => t, sleep: async (ms: number) => { rests.push(ms); t += ms; } };
+  return { chunk, o, rests, left: () => left, t: () => t, busy: () => busy };
+}
+
+test("paced prune: rests twice as long as each chunk took, so the thread is free two thirds of the time", async () => {
+  const f = fake(1_000_000, () => 140);                     // 100 rows at ~1.4 ms a row on the Volume
+  const r = await pacedPrune(f.chunk, { budgetMs: 20_000, minRestMs: 25, ...f.o });
+  assert.ok(f.rests.every((ms) => ms === 280), String(f.rests.slice(0, 3)));
+  assert.equal(r.done, false);
+  // stops at the budget (checked after each chunk: at most one rest and one chunk past it); the next run carries on
+  assert.ok(f.t() >= 20_000 && f.t() <= 20_000 + 280 + 140, `ran ${f.t()} ms`);
+  assert.ok(f.busy() / f.t() < 0.35, `busy ${f.busy()} of ${f.t()} ms`);
+  assert.equal(r.deleted, r.chunks * 100);
+});
+
+test("paced prune: a slow chunk gets a longer rest; a fast one still rests the minimum", async () => {
+  const f = fake(1_000, (i) => [1, 400, 1][i % 3]);
+  await pacedPrune(f.chunk, { budgetMs: 60_000, minRestMs: 25, ...f.o });
+  assert.deepEqual(f.rests.slice(0, 3), [25, 800, 25]);
+});
+
+test("paced prune: stops when a chunk deletes nothing, with every row counted", async () => {
+  const f = fake(250, () => 5);
+  assert.deepEqual(await pacedPrune(f.chunk, { budgetMs: 60_000, minRestMs: 25, ...f.o }), { deleted: 250, chunks: 3, done: true });
+  assert.equal(f.rests.length, 3);
+  const none = fake(0, () => 5);
+  assert.deepEqual(await pacedPrune(none.chunk, { budgetMs: 60_000, minRestMs: 25, ...none.o }), { deleted: 0, chunks: 0, done: true });
+});
+
+test("paced prune with the service's SQL: 100-row chunks clear exactly the old rows", async () => {
+  const t = table(10_000, T0);
+  const cutoff = T0 + 6_000 * 1000 + 1;
+  const keep = t.keep(cutoff)!;
+  const chunk = t.db.prepare(PRUNE_CHUNK_SQL);
+  const r = await pacedPrune(() => Number(chunk.run(keep, 100).changes), { budgetMs: 60_000, minRestMs: 0, sleep: async () => {} });
+  assert.deepEqual(r, { deleted: 6_001, chunks: 61, done: true });
+  assert.deepEqual({ ...t.left() }, { n: 3_999, oldest: T0 + 6_001 * 1000 });
 });

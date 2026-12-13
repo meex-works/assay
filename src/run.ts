@@ -13,7 +13,8 @@ import { evaluate, postText } from "./pure.ts";
 import { rpcStats } from "./rpc.ts";
 import { priceStats } from "./price.ts";
 import { db, insCheck, insGap, insMetric, insPost, pruneTradesChunk, saveLaunch, saveTrade, setMeta, tradeAt, tradeBounds, tx } from "./store.ts";
-import { firstKeep } from "./prune.ts";
+import { firstKeep, pacedPrune } from "./prune.ts";
+import { judgeWhen, reached, reconcile } from "./clock.ts";
 import { isControl as isControlBy } from "./group.ts";
 
 // 12-03: SQLite's default cache is 2 MB; against a large database on network storage nearly every index write was a disk
@@ -23,24 +24,46 @@ import { onTrade, startWatch, tick, watches } from "./tape.ts";
 import * as tg from "./telegram.ts";
 
 const coins = new Map<string, Coin>();
-const stats = { deadMc: 0, launches: 0, grpcLaunches: 0, heliusLaunches: 0, evaluated: 0, dead: 0, pure: 0, alive: 0, posted: 0, control: 0, capped: 0 };
+const stats = { deadMc: 0, launches: 0, grpcLaunches: 0, heliusLaunches: 0, evaluated: 0, dead: 0, pure: 0, alive: 0, posted: 0, control: 0, capped: 0, behind: 0, late: 0 };
 const postTimes: number[] = [];
 const CONTROL_SHARE = mod.controlShare;   // this share of pure coins is watched but not posted: the comparison set for H7
 const isControl = (mint: string) => isControlBy(mint, CONTROL_SHARE);   // the same pick the site and the scorecard use
 
 // ── launches ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-const seenBy = new Map<string, { grpc?: number; helius?: number }>();
+const seenBy = new Map<string, { grpc?: number; helius?: number; slot: number }>();
+let heliusSlot = 0;   // the newest launch slot Helius has shown: how far behind the trade feed is, in the per-minute metric
 function onLaunch(l: Launch, source: "grpc" | "helius") {
-  const s = seenBy.get(l.mint) ?? {};
-  s[source] = l.seenMs; seenBy.set(l.mint, s);
+  // one reconciliation per launch: a copy that comes after its launch was reconciled (a stream over 10 min late) starts no
+  // second one, or a helius_only would be followed by a grpc_only for the same mint
+  const s = seenBy.get(l.mint);
+  if (s) s[source] = l.seenMs;
+  else if (!coins.has(l.mint)) seenBy.set(l.mint, { slot: l.slot, [source]: l.seenMs });
   saveLaunch(l, source);
   source === "grpc" ? stats.grpcLaunches++ : stats.heliusLaunches++;
-  if (coins.has(l.mint)) return;
+  if (source === "helius" && l.slot > heliusSlot) heliusSlot = l.slot;
+  const known = coins.get(l.mint);
+  if (known) { if (source === "grpc") known.feedMs ??= l.seenMs; return; }   // set once: a replayed copy never moves the clock
   stats.launches++;
   const c = new Coin(l);
+  if (source === "grpc") c.feedMs = l.seenMs;
   coins.set(l.mint, c);
   if (mod.metadata) c.metaDone = fetchMeta(l.uri, l.mint).then((m) => { c.meta = m; setMeta.run(m.imageSha, JSON.stringify({ links: m.links, website: m.website, telegram: m.telegram, twitter: m.twitterShape }), l.mint); });
-  setTimeout(() => judge(c).catch((e) => console.error(`[judge] ${l.mint}: ${e.message}`)), cfg.minAge);
+  scheduleJudge(c);
+}
+
+// ── when to judge: on the trade feed's clock (src/clock.ts) ──────────────────────────────────────────────────────────
+// windowSlots 60: about 24 s of chain at ~400 ms a slot, under the 30 s, so a feed on time never waits on it
+const JUDGE = { minAge: cfg.minAge, maxWait: 10 * 60_000, windowSlots: 60, poll: 1000 };
+const PAST_SLOTS = 10;         // a feed this far past a launch's slot without its copy missed it (the gaps loop)
+const LATE_POST_MS = 60_000;   // judging started this long after the first sighting: the verdict is kept, but not posted
+const feedSlot = () => (mod.grpc ? feedStats.grpc.maxSlot : Infinity);   // no trade feed: judge on the first sighting, as before
+function scheduleJudge(c: Coin) {
+  const now = Date.now(), at = feedSlot();
+  c.feedMs = reached({ seenMs: c.launch.seenMs, feedMs: c.feedMs, slot: c.launch.slot }, now, at);
+  const w = judgeWhen({ seenMs: c.launch.seenMs, feedMs: c.feedMs, slot: c.launch.slot }, now, at, JUDGE);
+  if ("giveUp" in w) { stats.behind++; insGap.run(Date.now(), "feed_behind", c.launch.mint, ""); return; }
+  if ("wait" in w) { setTimeout(() => scheduleJudge(c), w.wait); return; }
+  judge(c).catch((e) => console.error(`[judge] ${c.launch.mint}: ${e.message}`));
 }
 
 // ── trades ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -50,6 +73,7 @@ function onTx(d: Decoded) {
   for (const t of d.trades) {
     const c = coins.get(t.mint);
     if (!c) continue;
+    c.feedMs ??= t.seenMs;   // a trade of the coin: the feed has reached its launch, even with the launch's copy dropped
     c.add(t);
     // start tracing funders once a coin has three outside buyers: below that it can't pass the alive gate
     if (mod.funding && !c.tracing && c.age(t.seenMs) <= cfg.earlyWindow && c.early().length >= 3) {
@@ -70,7 +94,7 @@ setInterval(() => {
 
 // ── judgement at min_age ─────────────────────────────────────────────────────────────────────────────────────────────
 async function judge(c: Coin) {
-  const l = c.launch;
+  const l = c.launch, started = Date.now();
   if (c.early().length < 3) { stats.dead++; insCheck.run(l.mint, Date.now(), "t30", 0, JSON.stringify({ dead: true, buyers: c.early().length })); return; }
   // dead on arrival: still at (or back at) the curve's floor
   const mc = c.mc();
@@ -85,6 +109,15 @@ async function judge(c: Coin) {
   stats.evaluated++; if (v.pure) stats.pure++; if (v.alive) stats.alive++;
   insCheck.run(l.mint, at, "t30", +(v.pure && v.alive), JSON.stringify({ ...v, mcUsd: mc == null ? null : Math.round(mc) }));
   if (!v.pure || !v.alive) return;
+  // judged late (the trade feed was behind): the verdict stands, but a post now would send readers in minutes late.
+  // No post row for either group, so posted and held-back lose late coins alike (the groups are picked by the hash,
+  // src/group.ts); the gap row keeps the delay. Measured from when judging started: a slow evaluate (funding lookups)
+  // never holds back a coin judged on time.
+  if (started - l.seenMs > cfg.minAge + LATE_POST_MS) {
+    stats.late++;
+    insGap.run(at, "judged_late", l.mint, `${Math.round((started - l.seenMs) / 1000)}s`);
+    return;
+  }
   const text = postText(c, v, at);
   while (postTimes.length && at - postTimes[0] > 3_600_000) postTimes.shift();
   const capped = postTimes.length >= cfg.maxPostsPerHour;
@@ -109,14 +142,14 @@ setInterval(() => {
   // reconciliation: a launch one feed saw and the other didn't within 30 s (only when both feeds run)
   for (const [m, s] of seenBy) {
     if (!(mod.grpc && mod.websocket)) { seenBy.delete(m); continue; }
-    const first = Math.min(s.grpc ?? Infinity, s.helius ?? Infinity);
-    if (now - first < 30_000) continue;
-    if (!s.grpc) insGap.run(now, "helius_only", m, "");
-    else if (!s.helius) insGap.run(now, "grpc_only", m, "");
+    const r = reconcile(s, now, feedStats.grpc.maxSlot, { grace: 30_000, maxWait: JUDGE.maxWait, pastSlots: PAST_SLOTS });
+    if (r === "wait") continue;
+    if (r !== "both") insGap.run(now, r, m, "");
     seenBy.delete(m);
   }
 }, 10_000);
 let pruning = false;
+const pruneStats = { deleted: 0, maxChunkMs: 0 };   // in the per-minute metric; maxChunkMs is the longest hold since the last one
 async function pruneTrades() {
   if (pruning) return;
   pruning = true;
@@ -124,44 +157,68 @@ async function pruneTrades() {
     const keep = firstKeep(tradeBounds.get() as { lo: number | null; hi: number | null } | undefined,
       (x) => tradeAt.get(x) as { id: number; seen: number } | undefined, Date.now() - mod.keepTradesDays * 86_400_000);
     if (keep == null) return;   // no trades at all
-    // 2,000 rows a chunk, then back to the event loop: the stream keeps flowing while an hour's ~150k old rows go
-    while (Number(pruneTradesChunk.run(keep, 2_000).changes) > 0) await new Promise((r) => setTimeout(r, 0));
+    // a little every minute (src/prune.ts): 100 rows a chunk, resting twice as long as each took, at most 20 s a run
+    const chunk = () => {
+      const t = performance.now(), n = Number(pruneTradesChunk.run(keep, 100).changes);
+      pruneStats.maxChunkMs = Math.max(pruneStats.maxChunkMs, Math.round(performance.now() - t));
+      return n;
+    };
+    pruneStats.deleted += (await pacedPrune(chunk, { budgetMs: 20_000, minRestMs: 25 })).deleted;
   } catch (e) { console.error(`[prune] ${(e as Error).message}`); }
   finally { pruning = false; }
 }
-setInterval(() => void pruneTrades(), 3_600_000);
+setInterval(() => void pruneTrades(), 60_000);
 setInterval(() => {
-  const m = { ...stats, coins: coins.size, watches: watches.size, feeds: feedStats, rpc: rpcStats, funding: { ...fundStats, memory: fundMemory() }, meta: metaStats, prices: priceStats, telegram: tg.tgStats, rssMb: Math.round(process.memoryUsage().rss / 1e6) };
+  const m = { ...stats, coins: coins.size, watches: watches.size, feeds: feedStats, behindSlots: mod.grpc && heliusSlot ? Math.max(0, heliusSlot - feedStats.grpc.maxSlot) : null, prune: { ...pruneStats }, rpc: rpcStats, funding: { ...fundStats, memory: fundMemory() }, meta: metaStats, prices: priceStats, telegram: tg.tgStats, rssMb: Math.round(process.memoryUsage().rss / 1e6) };
   insMetric.run(Date.now(), JSON.stringify(m));
-  console.log(`[${new Date().toISOString().slice(11, 19)}] launches ${stats.launches} (grpc ${stats.grpcLaunches}, helius ${stats.heliusLaunches}) · judged ${stats.evaluated} · dead ${stats.dead} (under $${mod.dead.mcUsd}: ${stats.deadMc}) · pure+alive ${stats.posted + stats.control + stats.capped} (posted ${stats.posted}, control ${stats.control}, capped ${stats.capped}) · meta ${metaStats.ok}/${metaStats.ok + metaStats.failed} · rpc ${rpcStats.calls} (429 ${rpcStats.throttled}) · watches ${watches.size} · ${m.rssMb} MB`);
+  pruneStats.maxChunkMs = 0;
+  console.log(`[${new Date().toISOString().slice(11, 19)}] launches ${stats.launches} (grpc ${stats.grpcLaunches}, helius ${stats.heliusLaunches}) · judged ${stats.evaluated} · dead ${stats.dead} (under $${mod.dead.mcUsd}: ${stats.deadMc}) · pure+alive ${stats.posted + stats.control + stats.capped} (posted ${stats.posted}, control ${stats.control}, capped ${stats.capped}) · late ${stats.late} · behind ${stats.behind} (${m.behindSlots ?? "-"} slots) · prune ${m.prune.maxChunkMs} ms · meta ${metaStats.ok}/${metaStats.ok + metaStats.failed} · rpc ${rpcStats.calls} (429 ${rpcStats.throttled}) · watches ${watches.size} · ${m.rssMb} MB`);
 }, 60_000);
 
 // ── resume after a restart: rebuild the last 30 minutes of coins from disk, and the watches of their posts ──────────
 function resume() {
   const since = Date.now() - cfg.trackFor;
   const ls = db.prepare(`SELECT * FROM launches WHERE seen_ms > ?`).all(since) as any[];
+  // a verdict is a t30 check row. A coin without one, younger than maxWait, was still waiting (on its 30 s, or on a trade
+  // feed behind). Older ones already have their feed_behind gap, or their judge failed (logged).
+  const judged = new Set((db.prepare(`SELECT mint FROM checks WHERE at_ms > ? AND stage = 't30'`).all(since) as any[]).map((x) => x.mint));
+  for (const g of db.prepare(`SELECT sig FROM gaps WHERE at_ms > ? AND kind = 'feed_behind'`).all(since) as any[]) judged.add(g.sig);   // settled as a gap
+  const waiting = (r: { mint: string; seen_ms: number }) => !judged.has(r.mint) && Date.now() - r.seen_ms < JUDGE.maxWait;
+  // The new stream starts at the tip: trades the old one hadn't delivered never come. A waiting coin is judged again only
+  // when the old stream's last saved trade is past its window; any other gets a feed_behind gap, never a verdict on a
+  // window with a hole in it (12-13 review).
+  const lastSaved = mod.grpc ? ((db.prepare(`SELECT slot FROM trades WHERE rowid = (SELECT MAX(rowid) FROM trades)`).get() as { slot: number } | undefined)?.slot ?? 0) : Infinity;
+  let rejudged = 0, holed = 0;
   for (const r of ls) {
     const l: Launch = { sig: r.sig, slot: r.slot, seenMs: r.seen_ms, mint: r.mint, curve: "", creator: r.creator, signer: r.signer, name: r.name,
       symbol: r.symbol, uri: r.uri, quoteMint: r.quote_mint, mayhem: !!r.mayhem, holderReward: !!r.holder_reward, cashback: !!r.cashback,
       creatorFeeBps: r.creator_fee_bps, depth: r.depth, tokenProgram: r.token_program, supply: BigInt(r.supply) };
     const c = new Coin(l);
+    const ts = db.prepare(`SELECT * FROM trades WHERE mint = ? ORDER BY slot, seen_ms`).all(r.mint) as any[];
+    // the clock (src/clock.ts) isn't saved: the stream's copy of the launch, else its first trade, else the first sighting
+    c.feedMs = r.grpc_ms ?? ts.reduce((a, t) => Math.min(a, t.seen_ms), Infinity);
+    if (c.feedMs === Infinity) c.feedMs = r.seen_ms;
     c.tracing = true; c.evaluated = true;
-    for (const t of db.prepare(`SELECT * FROM trades WHERE mint = ? ORDER BY slot, seen_ms`).all(r.mint) as any[])
+    for (const t of ts)
       c.add({ sig: t.sig, slot: t.slot, seenMs: t.seen_ms, mint: t.mint, user: t.user, isBuy: !!t.is_buy, tokens: BigInt(t.tokens), quote: BigInt(t.quote), price: t.price, ixName: t.ix }, true);
     coins.set(r.mint, c);
-    if (c.age() < cfg.minAge) {       // not judged yet when the process stopped
-      c.tracing = false; c.evaluated = false;
-      if (mod.metadata) c.metaDone = fetchMeta(l.uri, l.mint).then((m) => { c.meta = m; });
-      setTimeout(() => judge(c).catch((e) => console.error(`[judge] ${l.mint}: ${e.message}`)), cfg.minAge - c.age());
-    }
+    if (!waiting(r)) continue;
+    if (l.slot + JUDGE.windowSlots > lastSaved) { stats.behind++; holed++; insGap.run(Date.now(), "feed_behind", l.mint, "restart"); continue; }
+    rejudged++;
+    c.tracing = false; c.evaluated = false;
+    if (mod.metadata) c.metaDone = fetchMeta(l.uri, l.mint).then((m) => { c.meta = m; });
+    scheduleJudge(c);
   }
+  if (rejudged || holed) console.log(`resume: ${rejudged} coins judged from disk, ${holed} left as feed_behind gaps (their window wasn't saved)`);
   let watched = 0;
   for (const p of db.prepare(`SELECT * FROM posts WHERE posted_ms > ?`).all(since) as any[]) {
     const c = coins.get(p.mint);
-    if (!c || c.age() > cfg.minAge + cfg.watchFor) continue;
+    // watches run on the launch's own time, like src/tape.ts (not the coin's trade clock)
+    const sinceLaunch = c ? Date.now() - c.launch.seenMs : Infinity;
+    if (!c || sinceLaunch > cfg.minAge + cfg.watchFor) continue;
     const w = startWatch(c, p.channel_msg != null, p.channel_msg, p.text, p.posted_ms);
     w.pure = p.state !== "broken"; w.brokeReason = p.broke_reason; w.events = p.events ?? 0;
-    for (const at of cfg.confirmAt) if (c.age() >= at) w.confirmed.add(at);   // past confirmations aren't sent late
+    for (const at of cfg.confirmAt) if (sinceLaunch >= at) w.confirmed.add(at);   // past confirmations aren't sent late
     const kinds = new Set((db.prepare(`SELECT kind FROM timeline WHERE mint = ?`).all(p.mint) as any[]).map((x) => x.kind));
     if (kinds.has("dev_sold")) w.devSoldNoted = 1;
     if (kinds.has("bundle_selling")) w.bundleSoldNoted = true;

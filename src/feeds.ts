@@ -9,7 +9,9 @@ import { secret, websocketUrl } from "./keys.ts";
 import { mod } from "./config.ts";
 import { EVENT_AUTHORITY, MINT_AUTHORITY, decodeGrpc, decodeLogs, type Decoded } from "./pump.ts";
 
-export const feedStats = { grpc: { txs: 0, reconnects: 0, lastSlot: 0, lastMs: 0 }, helius: { notes: 0, reconnects: 0, lastMs: 0 } };
+// lastSlot: the last transaction's slot (a reconnect replays from it). maxSlot: the highest slot delivered, which never
+// steps back on a replay: how far the trade feed has got (src/clock.ts).
+export const feedStats = { grpc: { txs: 0, reconnects: 0, lastSlot: 0, maxSlot: 0, lastMs: 0 }, helius: { notes: 0, reconnects: 0, lastMs: 0 } };
 // the package is CommonJS; its default export is the client class at runtime
 const Client: any = (ClientModule as any).default ?? ClientModule;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -50,7 +52,9 @@ export async function runGrpc(onTx: (d: Decoded) => void): Promise<never> {
       stream.on("data", (u: any) => {
         if (!u.transaction) return;
         const seen = Date.now();
-        feedStats.grpc.txs++; feedStats.grpc.lastMs = seen; feedStats.grpc.lastSlot = Number(u.transaction.slot); replay = true;
+        const slot = Number(u.transaction.slot);
+        feedStats.grpc.txs++; feedStats.grpc.lastMs = seen; feedStats.grpc.lastSlot = slot; replay = true;
+        if (slot > feedStats.grpc.maxSlot) feedStats.grpc.maxSlot = slot;
         const d = decodeGrpc(u, seen);
         if (d && (d.launches.length || d.trades.length)) onTx(d);
       });
