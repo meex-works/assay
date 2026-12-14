@@ -4,7 +4,7 @@
 // "dead, 0 buyers" and filled its curve.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CHAIN, chainClock, clockOf, feedSlots, holed, judgeWhen, reached, reconcile, type JudgeOpts } from "../src/clock.ts";
+import { CHAIN, chainClock, clockOf, feedSlots, holed, judgeWhen, reached, reconcile, fedThrough, txOnce, verdictUpTo, windowEnd, type JudgeOpts } from "../src/clock.ts";
 
 const S = 1797175721690, L = 481058208, G = 1797175798698;   // JEMO: first seen (Helius), launch slot, the stream's copy
 // the stream's progress around it: arrival offset (s) → slot offset of the launch it delivered, every ~5 s
@@ -320,6 +320,53 @@ test("a coin from before the clock's oldest sighting (a restart, Helius back fro
     assert.deepEqual(judgeWhen(P4, at30, P + 59, O, [], c), { wait: 1000 });
     assert.deepEqual(judgeWhen(P4, at30, P + 60, O, [], c), { now: true });
   }
+});
+
+test("windowEnd: the slot judgeWhen waits for, which the verdict counts up to; null with nothing to time the coin by", () => {
+  const at30 = ATTR.feedMs + 30_000;
+  assert.equal(windowEnd(B, 30_000, chainOf(at30)), B + 139);                 // the paused stream: judged at B + 139
+  assert.equal(windowEnd(B + 56, 30_000, clockOf2(HELIUS, T0, B, T0 + 42_129, 5000)), B + 195);   // 54Aoxeh7, Helius 5 s late
+  assert.equal(windowEnd(P, 30_000, clockOf2(P_HELIUS, PS, P, PS + 30_000)), P + 140);     // seen 233 s after the chain
+  assert.equal(windowEnd(P, 30_000, clockOf2(P_SINCE, PS, P, PS + 5000)), null);           // before the oldest, no rate
+  assert.equal(windowEnd(B, 30_000, chainClock(C)), null);                    // Helius down
+});
+
+test("verdictUpTo: the slot before the window's end, never inside the 60-slot floor", () => {
+  assert.equal(verdictUpTo(B, O, chainOf(ATTR.feedMs + 30_000)), B + 138);
+  assert.equal(verdictUpTo(P, O, clockOf2(P_SINCE, PS, P, PS + 5000)), null);
+  const slow = chainClock(C);   // not seen: slots a second long, so 30 s is 30 slots, inside the floor
+  for (let t = 0; t <= 40; t++) slow.saw(t, t * 1000);
+  assert.equal(windowEnd(10, 30_000, slow), 40);
+  assert.equal(verdictUpTo(10, O, slow), 69);
+  // always the slot before the one judgeWhen waits for
+  for (const [slot, k] of [[B, chainOf(ATTR.feedMs + 30_000)], [P, clockOf2(P_HELIUS, PS, P, PS + 30_000)], [10, slow]] as const) {
+    assert.equal(verdictUpTo(slot, O, k), fedThrough(slot, O, k) - 1);
+    const s = { seenMs: 0, feedMs: 0, slot }, now = 1e15;   // the coin's clock long past: only the feed decides
+    assert.deepEqual(judgeWhen(s, now, fedThrough(slot, O, k) - 1, O, [], k), { giveUp: true });
+    assert.deepEqual(judgeWhen(s, now, fedThrough(slot, O, k), O, [], k), { now: true });
+  }
+});
+
+test("txOnce: a replay's transactions and a fork's copy count once; the newest `keep` slots are remembered", () => {
+  const t = txOnce(4);
+  assert.equal(t.first(100, "a"), true);
+  assert.equal(t.first(100, "b"), true);
+  assert.equal(t.first(101, "c"), true);
+  assert.equal(t.first(100, "a"), false);   // the reconnect's replay from two slots back
+  assert.equal(t.first(101, "c"), false);
+  assert.equal(t.first(102, "a"), false);   // the same transaction in another fork's slot
+  assert.equal(t.first(104, "d"), true);
+  assert.equal(t.first(100, "b"), false);   // 100 is still within 4 of 104
+  assert.equal(t.first(105, "e"), true);    // 100 drops out
+  assert.equal(t.first(100, "b"), true);    // too old to tell: it passes, as before
+  assert.equal(t.first(101, "c"), false);
+  for (let k = 0; k < 10_000; k++) t.first(200 + Math.floor(k / 50), `x${k}`);
+  assert.ok(t.size <= 5 * 50, `${t.size}`);  // bounded by the slots kept, however long it runs
+  const d = txOnce();   // the engine's: 200 slots, past a blockhash's 150 blocks
+  d.first(1000, "z"); d.first(1200, "y");
+  assert.equal(d.first(1000, "z"), false);
+  d.first(1201, "w");
+  assert.equal(d.first(1000, "z"), true);
 });
 
 test("reconcile: a stream running late isn't a stream that missed the launch", () => {

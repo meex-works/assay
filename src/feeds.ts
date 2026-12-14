@@ -8,14 +8,15 @@ import WebSocket from "ws";
 import { secret, websocketUrl } from "./keys.ts";
 import { mod } from "./config.ts";
 import { EVENT_AUTHORITY, MINT_AUTHORITY, decodeGrpc, decodeLogs, type Decoded } from "./pump.ts";
-import { feedSlots } from "./clock.ts";
+import { feedSlots, txOnce } from "./clock.ts";
 
 // lastSlot: the last transaction's slot (a reconnect replays from it). maxSlot: the highest slot delivered, which never
 // steps back on a replay: how far the trade feed has got (src/clock.ts). skips: subscriptions that left slots never
 // delivered (grpcSlots.holes).
-export const feedStats = { grpc: { txs: 0, reconnects: 0, lastSlot: 0, maxSlot: 0, lastMs: 0, skips: 0 }, helius: { notes: 0, reconnects: 0, lastMs: 0 } };
+export const feedStats = { grpc: { txs: 0, reconnects: 0, lastSlot: 0, maxSlot: 0, lastMs: 0, skips: 0, dupes: 0 }, helius: { notes: 0, reconnects: 0, lastMs: 0 } };
 /** The stream's slots and the ranges it jumped over (src/clock.ts `feedSlots`): a coin with a hole in its trades gets no verdict. */
 export const grpcSlots = feedSlots();
+const grpcTxs = txOnce();   // a reconnect's replay sends the last slots again: each transaction counts once
 // the package is CommonJS; its default export is the client class at runtime
 const Client: any = (ClientModule as any).default ?? ClientModule;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -63,7 +64,8 @@ export async function runGrpc(onTx: (d: Decoded) => void, savedSlot = 0): Promis
         feedStats.grpc.maxSlot = grpcSlots.max;
         if (h) { feedStats.grpc.skips++; console.error(`[grpc] ${h.why === "tip" ? "started at the tip" : "replayed from later than asked"}: slots ${h.lo}–${h.hi} (${h.hi - h.lo + 1}) not delivered in full; coins launched up to ${h.hi} and not yet judged get no verdict`); }
         const d = decodeGrpc(u, seen);
-        if (d && (d.launches.length || d.trades.length)) onTx(d);
+        if (!d || !(d.launches.length || d.trades.length)) return;
+        if (grpcTxs.first(slot, d.sig)) onTx(d); else feedStats.grpc.dupes++;
       });
       const req: any = {
         accounts: {}, slots: {}, blocks: {}, blocksMeta: {}, entry: {}, transactionsStatus: {}, accountsDataSlice: [],

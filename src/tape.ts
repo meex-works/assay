@@ -16,9 +16,11 @@ export type Watch = {
 };
 export const watches = new Map<string, Watch>();
 
-export function startWatch(coin: Coin, posted: boolean, channelMsg: number | null, text: string, judgedMs: number) {
+/** `early`: the first buyers the verdict counted (its view, Coin.window); a buyer outside them is a late one. */
+export function startWatch(coin: Coin, posted: boolean, channelMsg: number | null, text: string, judgedMs: number,
+  early: Iterable<string> = coin.early().map((h) => h.wallet)) {
   const w: Watch = { coin, posted, channelMsg, text, judgedMs, pure: true, brokeReason: null, events: 0, lastEventMs: 0, pending: [],
-    earlyWallets: new Set(coin.early().map((h) => h.wallet)), bundle: null, bundleSoldNoted: false, devSoldNoted: 0, movesNoted: new Set(),
+    earlyWallets: new Set(early), bundle: null, bundleSoldNoted: false, devSoldNoted: 0, movesNoted: new Set(),
     confirmed: new Set(), checking: false, done: false, dead: false };
   watches.set(coin.launch.mint, w);
   return w;

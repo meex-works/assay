@@ -70,6 +70,7 @@ export class Coin {
   evaluated = false;
   devWallets: Set<string>;
   feedMs: number | null = null;   // when the trade feed reached the launch (src/clock.ts): trades are timed from here
+  upToSlot: number | null = null;   // a verdict's view (window()): the last slot of the chain's first min_age it counts
 
   constructor(l: Launch) {
     this.launch = l;
@@ -103,7 +104,19 @@ export class Coin {
   buyers(until = Infinity): Holder[] {
     return [...this.holders.values()].filter((h) => h.bought > 0n && !this.devWallets.has(h.wallet) && !KNOWN[h.wallet] && h.firstMs - this.clock() <= until);
   }
-  early(): Holder[] { return this.buyers(cfg.earlyWindow); }
+  /** The first buyers: within `earlyWindow` of the coin's clock, by arrival; in a verdict's view, every buyer in it. */
+  early(): Holder[] { return this.upToSlot == null ? this.buyers(cfg.earlyWindow) : this.buyers(); }
+  /**
+   * The coin as the chain had it at the end of `upToSlot`: its trades in that slot and before, however late the feed
+   * delivered them, and none after. A verdict takes its first buyers from this, so they're the chain's first min_age
+   * whatever the feed did (src/clock.ts verdictUpTo), and none that arrive while it runs. Writes nothing.
+   */
+  window(upToSlot: number): Coin {
+    const v = new Coin(this.launch);
+    v.devWallets = this.devWallets; v.feedMs = this.feedMs; v.meta = this.meta; v.metaDone = this.metaDone; v.upToSlot = upToSlot;
+    for (const t of this.trades) if (t.slot <= upToSlot) v.add(t, true);
+    return v;
+  }
   devNet(): bigint { let n = 0n; for (const w of this.devWallets) n += this.net(w); return n; }
   devBought(): bigint { let n = 0n; for (const w of this.devWallets) n += this.holders.get(w)?.bought ?? 0n; return n; }
   /** Market cap in USD at the last trade; null until there's a trade and a USD price for the quote coin. */

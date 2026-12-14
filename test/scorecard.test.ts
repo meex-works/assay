@@ -73,7 +73,8 @@ function world(dir: string, outage = 0) {
       }
       aliveN++;
       const original = i % 2 === 0 ? "pass" : "fail", pure = original === "pass" && i % 4 === 0;
-      C.run(mint, at, +pure, JSON.stringify({ pure, alive: true, checks: checks(original, i % 6 === 3), clusters: 0, facts: {}, independent: 5, mcUsd: 7400 }));
+      // from hour 7 the verdicts count by slot: the README dates it from the first
+      C.run(mint, at, +pure, JSON.stringify({ pure, alive: true, checks: checks(original, i % 6 === 3), clusters: 0, facts: {}, independent: 5, mcUsd: 7400, ...(h >= 7 ? { upToSlot: 1000 + i } : {}) }));
       // the planted pattern: pass → every 10th graduates; fail → every 100th; one curve in 200 is gone
       const n = original === "pass" ? passN++ : failN++;
       state.set(curveOf(mint), n % 200 === 199 ? "missing" : original === "pass" ? (n % 10 === 0 ? "graduated" : "open") : n % 100 === 0 ? "graduated" : "open");
@@ -305,6 +306,8 @@ test("the dataset adds up to the scorecard, marks each verdict the feed couldn't
     // row, not as a stall, and neither one lone gap (minute 55) nor a minute under half gaps (minute 20) is a stall
     assert.deepEqual(m.gaps.stalls.map((x: any) => [x.from, x.to, x.coins, x.dead]),
       [[iso(GAP0), iso(GAP0 + 120_000), 60, 60], [iso(GAP0 + 300_000), iso(GAP0 + 360_000), 20, 20], [iso(GAP0 + 600_000), iso(GAP0 + 660_000), 10, 0]]);
-    assert.match(readFileSync(join(out, "README.md"), "utf8"), new RegExp(`couldn't support ${GAPS.before_feed + GAPS.no_feed + GAPS.lone + GAPS.thin + GAPS.copyless + GAPS.judged_late} of these verdicts`));
+    const readme = readFileSync(join(out, "README.md"), "utf8");
+    assert.match(readme, new RegExp(`couldn't support ${GAPS.before_feed + GAPS.no_feed + GAPS.lone + GAPS.thin + GAPS.copyless + GAPS.judged_late} of these verdicts`));
+    assert.ok(readme.includes(`Since ${iso(T0 + 7 * HOUR + 30_000).slice(0, 16).replace("T", " ")} UTC, a verdict counts the buyers in the chain's first 30 s`));
   } finally { chain.close(); rmSync(dir, { recursive: true, force: true }); }
 });

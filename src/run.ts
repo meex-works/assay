@@ -14,7 +14,7 @@ import { rpcStats } from "./rpc.ts";
 import { priceStats } from "./price.ts";
 import { db, insCheck, insGap, insMetric, insPost, pruneTradesChunk, saveLaunch, saveTrade, setMeta, tradeAt, tradeBounds, tx } from "./store.ts";
 import { firstKeep, pacedPrune } from "./prune.ts";
-import { chainClock, judgeWhen, reached, reconcile } from "./clock.ts";
+import { chainClock, judgeWhen, reached, reconcile, verdictUpTo } from "./clock.ts";
 import { isControl as isControlBy } from "./group.ts";
 
 // 12-03: SQLite's default cache is 2 MB; against a large database on network storage nearly every index write was a disk
@@ -69,7 +69,9 @@ function scheduleJudge(c: Coin) {
   if ("skipped" in w) { stats.behind++; insGap.run(Date.now(), "feed_behind", c.launch.mint, "skipped"); return; }
   if ("giveUp" in w) { stats.behind++; insGap.run(Date.now(), "feed_behind", c.launch.mint, ""); return; }
   if ("wait" in w) { setTimeout(() => scheduleJudge(c), w.wait); return; }
-  judge(c).catch((e) => console.error(`[judge] ${c.launch.mint}: ${e.message}`));
+  // the verdict counts the chain's first min_age by slot (verdictUpTo); with no trade feed, or nothing from Helius to
+  // time the coin by, what has reached us
+  judge(c, mod.grpc ? verdictUpTo(c.launch.slot, JUDGE, chain) : null).catch((e) => console.error(`[judge] ${c.launch.mint}: ${e.message}`));
 }
 
 // ── trades ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -99,21 +101,23 @@ setInterval(() => {
 }, 1000);
 
 // ── judgement at min_age ─────────────────────────────────────────────────────────────────────────────────────────────
-async function judge(c: Coin) {
-  const l = c.launch, started = Date.now();
-  if (c.early().length < 3) { stats.dead++; insCheck.run(l.mint, Date.now(), "t30", 0, JSON.stringify({ dead: true, buyers: c.early().length })); return; }
-  // dead on arrival: still at (or back at) the curve's floor
+async function judge(c: Coin, upTo: number | null) {
+  // the coin as of the end of its first min_age by slot (Coin.window), or as it stands with nothing to time it by
+  const l = c.launch, started = Date.now(), w = upTo == null ? c : c.window(upTo), win = upTo == null ? {} : { upToSlot: upTo };
+  if (w.early().length < 3) { stats.dead++; insCheck.run(l.mint, Date.now(), "t30", 0, JSON.stringify({ dead: true, buyers: w.early().length, ...win })); return; }
+  // dead on arrival: still at (or back at) the curve's floor, as the coin stands
   const mc = c.mc();
   if (mod.dead.enabled && mc != null && mc < mod.dead.mcUsd) {
     stats.dead++; stats.deadMc++;
-    insCheck.run(l.mint, Date.now(), "t30", 0, JSON.stringify({ dead: true, reason: "mc", mcUsd: Math.round(mc), buyers: c.early().length }));
+    insCheck.run(l.mint, Date.now(), "t30", 0, JSON.stringify({ dead: true, reason: "mc", mcUsd: Math.round(mc), buyers: w.early().length, ...win }));
     return;
   }
   if (c.metaDone) await Promise.race([c.metaDone, new Promise((r) => setTimeout(r, 5000))]);
-  const v = await evaluate(c);
+  w.meta = c.meta;   // set on the coin when the fetch lands, which may be after the view was taken
+  const v = await evaluate(w, c);   // the view's buyers; the dev's position as it stands
   const at = Date.now();
   stats.evaluated++; if (v.pure) stats.pure++; if (v.alive) stats.alive++;
-  insCheck.run(l.mint, at, "t30", +(v.pure && v.alive), JSON.stringify({ ...v, mcUsd: mc == null ? null : Math.round(mc) }));
+  insCheck.run(l.mint, at, "t30", +(v.pure && v.alive), JSON.stringify({ ...v, mcUsd: mc == null ? null : Math.round(mc), ...win }));
   if (!v.pure || !v.alive) return;
   // judged late (the trade feed was behind): the verdict stands, but a post now would send readers in minutes late.
   // No post row for either group, so posted and held-back lose late coins alike (the groups are picked by the hash,
@@ -124,19 +128,20 @@ async function judge(c: Coin) {
     insGap.run(at, "judged_late", l.mint, `${Math.round((started - l.seenMs) / 1000)}s`);
     return;
   }
+  const early = w.early().map((h) => h.wallet);   // the watch's late buyers are those after the verdict's window
   const text = postText(c, v, at);
   while (postTimes.length && at - postTimes[0] > 3_600_000) postTimes.shift();
   const capped = postTimes.length >= cfg.maxPostsPerHour;
   if (isControl(l.mint) || capped) {
     capped ? stats.capped++ : stats.control++;
     insPost.run(l.mint, at, null, null, text, capped ? "capped" : "control");
-    if (mod.watch) startWatch(c, false, null, text, at);
+    if (mod.watch) startWatch(c, false, null, text, at, early);
     return;
   }
   const msg = await tg.post(cfg.channel, text);   // null when post.telegram is off
   postTimes.push(at); stats.posted++;
   insPost.run(l.mint, at, msg, null, text, msg == null ? "unposted" : "pure");
-  if (mod.watch) startWatch(c, msg != null, msg, text, at);
+  if (mod.watch) startWatch(c, msg != null, msg, text, at, early);
   console.log(`[post] ${l.symbol} ${l.mint} at ${((at - l.seenMs) / 1000).toFixed(1)}s, ${v.independent} independent buyers`);
 }
 
@@ -219,12 +224,14 @@ function resume(): number {
   }
   if (rejudged || holed) console.log(`resume: ${rejudged} coins judged from disk, ${holed} left as feed_behind gaps (their trades span the restart)`);
   let watched = 0;
+  const verdict = db.prepare(`SELECT result_json FROM checks WHERE mint = ? AND stage = 't30' ORDER BY at_ms DESC LIMIT 1`);
   for (const p of db.prepare(`SELECT * FROM posts WHERE posted_ms > ?`).all(since) as any[]) {
     const c = coins.get(p.mint);
     // watches run on the launch's own time, like src/tape.ts (not the coin's trade clock)
     const sinceLaunch = c ? Date.now() - c.launch.seenMs : Infinity;
     if (!c || sinceLaunch > cfg.minAge + cfg.watchFor) continue;
-    const w = startWatch(c, p.channel_msg != null, p.channel_msg, p.text, p.posted_ms);
+    const upTo = JSON.parse((verdict.get(p.mint) as { result_json: string } | undefined)?.result_json ?? "{}").upToSlot;   // its view, as judged
+    const w = startWatch(c, p.channel_msg != null, p.channel_msg, p.text, p.posted_ms, (upTo == null ? c : c.window(upTo)).early().map((h) => h.wallet));
     w.pure = p.state !== "broken"; w.brokeReason = p.broke_reason; w.events = p.events ?? 0;
     for (const at of cfg.confirmAt) if (sinceLaunch >= at) w.confirmed.add(at);   // past confirmations aren't sent late
     const kinds = new Set((db.prepare(`SELECT kind FROM timeline WHERE mint = ?`).all(p.mint) as any[]).map((x) => x.kind));

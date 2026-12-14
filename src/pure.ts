@@ -39,14 +39,20 @@ async function independentOf(c: Coin, cl: Cluster[]): Promise<number> {
   return keys.size;
 }
 
-export async function evaluate(c: Coin): Promise<Verdict> {
+/**
+ * `c` is the coin as the verdict counts it (a view of the chain's first min_age, Coin.window); `now` is the coin as it
+ * stands. Which wallets were the first buyers comes from `c`; what they and the dev hold from `now`, as it always has:
+ * a dev who has sold, or a bundle that has bought more, by the time the verdict is written fails, and the coin isn't
+ * posted only to break (or not) on the watch's next trade.
+ */
+export async function evaluate(c: Coin, now: Coin = c): Promise<Verdict> {
   const l = c.launch, checks: Check[] = [], facts: string[] = [];
   const early = c.early();
-  const cl = await clusters(c, early, { sameSlot: true });
+  const cl = await clusters(now, early, { sameSlot: true });   // the first buyers, holding what they hold now
   const bundles = cl.filter((x) => x.kind === "creator_funded" || x.share >= cfg.bundleShareMin);
 
   // dev buy
-  const devBought = c.share(c.devBought()), devNet = c.share(c.devNet());
+  const devBought = c.share(now.devBought()), devNet = c.share(now.devNet());
   if (on("dev_buy")) checks.push({ check: "dev_buy", result: devBought <= cfg.devBuyMax ? "pass" : "fail",
     fact: devBought === 0 ? "No dev buy." : `Dev bought ${pct(devBought)}${devNet < devBought * 0.99 ? `, and has sold ${pct(1 - devNet / devBought)} of it` : ", nothing sold"}.` });
   if (on("dev_holding") && devBought > 0 && devNet < devBought * 0.5) checks.push({ check: "dev_holding", result: "fail", fact: `Dev sold ${pct(1 - devNet / devBought)} of their buy.` });
@@ -58,7 +64,7 @@ export async function evaluate(c: Coin): Promise<Verdict> {
   // known bad actors: early buyers funded by a disperser
   const fs = await Promise.all(early.map(async (h) => ({ h, f: await fundingOf(h.wallet) })));
   const dispersed = fs.filter(({ f }) => f.funder && isDisperser(f.funder));
-  const dispShare = c.share(dispersed.reduce((a, { h }) => a + (c.net(h.wallet) > 0n ? c.net(h.wallet) : 0n), 0n));
+  const dispShare = c.share(dispersed.reduce((a, { h }) => a + (now.net(h.wallet) > 0n ? now.net(h.wallet) : 0n), 0n));
   if (on("known_actors") && mod.funding) checks.push({ check: "no_known_actors", result: dispShare >= 0.01 ? "fail" : "pass",
     fact: dispShare >= 0.01 ? `${dispersed.length} early ${dispersed.length === 1 ? "buyer" : "buyers"} funded by a wallet that has funded early buyers in other coins, holding ${pct(dispShare)}.` : "No known bundler or disperser wallets among the first buyers." });
 

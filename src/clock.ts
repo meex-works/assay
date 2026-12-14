@@ -157,6 +157,58 @@ export function chainClock(o: ChainOpts = CHAIN) {
 }
 
 /**
+ * The slot the chain was in `minAge` after it reached `slot`, both read on Helius's clock (`chainClock`): where a coin's
+ * first `minAge` of chain ends. The judge waits for the feed to get there, and the verdict counts the buyers before it.
+ * Null when Helius has nothing for the coin (it's down, or the coin is older than the sightings kept).
+ */
+export function windowEnd(slot: number, minAge: number, chain: ChainView): number | null {
+  const launched = chain.timeOf(slot);   // null or -Infinity: nothing to time it by
+  return launched == null ? null : chain.at(launched + minAge);
+}
+
+/** The slot the trade feed must reach before a coin is judged: `windowEnd`, never under `windowSlots` past the launch. */
+export function fedThrough(slot: number, o: JudgeOpts, chain: ChainView): number {
+  return Math.max(slot + o.windowSlots, windowEnd(slot, o.minAge, chain) ?? -Infinity);
+}
+
+/**
+ * The last slot a verdict counts (Coin.window): the one before `fedThrough`. Once the feed has delivered a transaction
+ * at or past `fedThrough` (judgeWhen waits for that), it has delivered every slot before it: the stream sends slots in
+ * order along a fork (PROCESSED). A trade from a fork that later dies counts, here as everywhere in the engine. Null
+ * when Helius has nothing for the coin: judgeWhen waited only for the floor, and the verdict counts what has reached us.
+ */
+export function verdictUpTo(slot: number, o: JudgeOpts, chain: ChainView): number | null {
+  return windowEnd(slot, o.minAge, chain) == null ? null : fedThrough(slot, o, chain) - 1;
+}
+
+/**
+ * Each transaction once. A reconnect replays from two slots before the last one delivered (src/feeds.ts), so those
+ * slots' transactions come again, and at PROCESSED one can also come in two forks' slots; counted again, a replayed
+ * dev sell read as twice the sale (lite review 12-14). The trades table already keeps one row per trade; this keeps the
+ * signatures of the newest `keep` slots, and `first` is false for one already delivered. 200: a transaction's blockhash
+ * expires after 150 blocks (more slots, when some are skipped), so no copy of it lands much later. Older can't be told
+ * and passes.
+ */
+export function txOnce(keep = 200) {
+  const bySlot = new Map<number, string[]>(), sigs = new Set<string>();
+  let max = -Infinity;
+  return {
+    first(slot: number, sig: string): boolean {
+      if (sigs.has(sig)) return false;
+      sigs.add(sig);
+      const a = bySlot.get(slot);
+      if (a) a.push(sig); else bySlot.set(slot, [sig]);
+      if (slot > max) {
+        max = slot;
+        for (const [k, v] of bySlot) if (k < max - keep) { for (const x of v) sigs.delete(x); bySlot.delete(k); }
+      }
+      return true;
+    },
+    get size() { return sigs.size; },
+  };
+}
+
+/**
  * When to judge a coin. Two things must hold:
  * - `minAge` has passed on the coin's clock, which starts when the trade feed reached the launch (`feedMs`).
  * - The feed has delivered the chain's first `minAge` after the launch: up to the chain's slot (`chainClock`) `minAge`
@@ -172,9 +224,7 @@ export function chainClock(o: ChainOpts = CHAIN) {
 export function judgeWhen(s: Sighting, now: number, feedSlot: number, o: JudgeOpts, holes: readonly Hole[] = [],
   chain: ChainView = NO_CHAIN): When {
   if (holed(s.slot, holes)) return { skipped: true };
-  const launched = chain.timeOf(s.slot);   // null or -Infinity: Helius has nothing for it, so no target past the floor
-  const target = launched == null ? null : chain.at(launched + o.minAge);
-  const fed = feedSlot >= Math.max(s.slot + o.windowSlots, target ?? -Infinity);
+  const fed = feedSlot >= fedThrough(s.slot, o, chain);   // Helius with nothing for the coin: the floor alone
   if (s.feedMs != null && now >= s.feedMs + o.minAge && fed) return { now: true };
   if (now - s.seenMs >= o.maxWait) return { giveUp: true };
   return { wait: s.feedMs != null && now < s.feedMs + o.minAge ? s.feedMs + o.minAge - now : o.poll };

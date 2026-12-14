@@ -32,9 +32,11 @@ export function darkHours(hours: Map<number, HourCount>): Set<number> {
 // before the stream reached it saw none of its trades and read dead. Since 11-24 that was 186,093 coins, every one
 // dead; with no gRPC copy at all, 99.7% read dead. Since a682cfc a coin waits for the stream (src/clock.ts), so that
 // rule no longer fires. A coin the stream reached more than a minute after its first sighting waited on a stream far
-// behind, which then delivers minutes of chain at once, so its 30 s hold more buyers than 30 s: run.ts doesn't post
-// those (it judges them over 90 s after the sighting), and they're left out here. Lateness goes by the stream, not by
-// when the verdict was written: a slow evaluate (funding lookups, more for coins with more buyers) isn't late.
+// behind, which then delivers minutes of chain at once, so its 30 s by arrival hold more buyers than 30 s: run.ts doesn't
+// post those (it judges them over 90 s after the sighting), and they're left out here. Since 14 Dec 2026 a verdict counts
+// the chain's first 30 s by slot when Helius can time the coin (result_json.upToSlot), so these no longer gain buyers;
+// they stay left out all the same (rare since the prune fix, and never posted). Lateness goes by the stream, not by when the
+// verdict was written: a slow evaluate (funding lookups, more for coins with more buyers) isn't late.
 export const LATE_MS = 60_000;
 export type FeedGap = "no_feed" | "before_feed" | "judged_late";
 export function feedGap(c: { seenMs: number; grpcMs: number | null; atMs: number }): FeedGap | null {

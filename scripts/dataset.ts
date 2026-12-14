@@ -100,7 +100,7 @@ const seen = new Set<string>();
 // each minute's verdicts by when they were written (coins launched in a dark hour aside: those are named already), for
 // the stalls below
 const minutes = new Map<number, { coins: number; blind: number; dead: number }>();
-let scored = 0, graduated = 0;
+let scored = 0, graduated = 0, bySlotFrom = Infinity;   // the first verdict that counted the chain's first 30 s by slot
 const gapCount = { no_feed: 0, before_feed: 0, judged_late: 0 };
 const unknownChecks = new Set<string>();
 for (const r of rows.iterate(taken) as Iterable<any>) {
@@ -108,6 +108,7 @@ for (const r of rows.iterate(taken) as Iterable<any>) {
   seen.add(r.mint);
   const v = JSON.parse(r.result_json);
   const res = new Map<string, string>((v.checks ?? []).map((x: any) => [x.check, x.result]));
+  if (v.upToSlot != null && r.at_ms < bySlotFrom) bySlotFrom = r.at_ms;
   for (const k of res.keys()) if (!CHECKS.includes(k)) unknownChecks.add(k);
   const verdict = v.dead ? "dead" : r.pure ? "pure" : v.pure === false || [...res.values()].includes("fail") ? "impure" : "not_alive";
   const p = posts.get(r.mint), o = outcomes.get(r.mint), dark = isDark(r.seen_ms), gap = gapOf(r);
@@ -190,7 +191,13 @@ ${list.map((f) => `- ${f.name}: ${f.rows.toLocaleString("en-US")} coins`).join("
 
 What's left out on purpose: wallet addresses (creators, signers, buyers, funders), the fact text behind each check,
 names, tickers, links and prices. A coin's name and ticker are on chain and at https://assayoffice.xyz/c/<mint>.
-${gapTotal ? `
+${Number.isFinite(bySlotFrom) ? `
+Since ${iso(bySlotFrom)}, a verdict counts the buyers in the chain's first 30 s after the launch, by slot. Before
+then, and whenever our launch feed couldn't time the coin, it counted the buyers that had reached us within a minute
+of our trade feed reaching the launch, by the time it was written: usually a second or so past the 30 s, more when
+the feed delivered a backlog at once, fewer when it paused part way. What the dev and those buyers hold is read as
+the verdict is written, as before.
+` : ""}${gapTotal ? `
 Our trade feed couldn't support ${n(gapTotal)} of these verdicts (the feed_gap column): ${n(gapCount.before_feed)} were written before it reached
 the coin, ${n(gapCount.no_feed)} for coins it never reached and ${n(gapCount.judged_late)} on a feed more than a minute behind. Until 13 Dec 2026, 20:43 UTC, a coin was
 judged 30 s after we first saw it, whatever the feed was doing, and for a few minutes most hours the feed ran minutes
