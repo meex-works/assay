@@ -6,7 +6,7 @@
 //   npm run silent -- --set feeds.websocket=false --set checks.links=false     any setting, for this run only
 import { cfg, mod } from "./config.ts";
 import { Coin, fundMemory, fundStats, fundingOf } from "./coin.ts";
-import { cancelGrpc, feedStats, runGrpc, runWebsocket } from "./feeds.ts";
+import { cancelGrpc, feedStats, grpcSlots, runGrpc, runWebsocket } from "./feeds.ts";
 import { fetchMeta, metaStats } from "./meta.ts";
 import { KNOWN, type Decoded, type Launch } from "./pump.ts";
 import { evaluate, postText } from "./pure.ts";
@@ -52,7 +52,8 @@ function onLaunch(l: Launch, source: "grpc" | "helius") {
 }
 
 // ── when to judge: on the trade feed's clock (src/clock.ts) ──────────────────────────────────────────────────────────
-// windowSlots 60: about 24 s of chain at ~400 ms a slot, under the 30 s, so a feed on time never waits on it
+// windowSlots 60: the judge waits until the feed is this far past the launch (~13 s of chain at the ~214 ms slots measured
+// 12-08→12-11; chosen as ~24 s at 400 ms). Slots the feed never delivered are the holes' job, not this one's.
 const JUDGE = { minAge: cfg.minAge, maxWait: 10 * 60_000, windowSlots: 60, poll: 1000 };
 const PAST_SLOTS = 10;         // a feed this far past a launch's slot without its copy missed it (the gaps loop)
 const LATE_POST_MS = 60_000;   // judging started this long after the first sighting: the verdict is kept, but not posted
@@ -60,7 +61,9 @@ const feedSlot = () => (mod.grpc ? feedStats.grpc.maxSlot : Infinity);   // no t
 function scheduleJudge(c: Coin) {
   const now = Date.now(), at = feedSlot();
   c.feedMs = reached({ seenMs: c.launch.seenMs, feedMs: c.feedMs, slot: c.launch.slot }, now, at);
-  const w = judgeWhen({ seenMs: c.launch.seenMs, feedMs: c.feedMs, slot: c.launch.slot }, now, at, JUDGE);
+  const w = judgeWhen({ seenMs: c.launch.seenMs, feedMs: c.feedMs, slot: c.launch.slot }, now, at, JUDGE, grpcSlots.holes);
+  // the stream jumped over some of its trades (a subscription at the tip): they never come, so no verdict
+  if ("skipped" in w) { stats.behind++; insGap.run(Date.now(), "feed_behind", c.launch.mint, "skipped"); return; }
   if ("giveUp" in w) { stats.behind++; insGap.run(Date.now(), "feed_behind", c.launch.mint, ""); return; }
   if ("wait" in w) { setTimeout(() => scheduleJudge(c), w.wait); return; }
   judge(c).catch((e) => console.error(`[judge] ${c.launch.mint}: ${e.message}`));
@@ -176,7 +179,8 @@ setInterval(() => {
 }, 60_000);
 
 // ── resume after a restart: rebuild the last 30 minutes of coins from disk, and the watches of their posts ──────────
-function resume() {
+/** Returns the last saved trade's slot: the new stream starts past it (src/feeds.ts). */
+function resume(): number {
   const since = Date.now() - cfg.trackFor;
   const ls = db.prepare(`SELECT * FROM launches WHERE seen_ms > ?`).all(since) as any[];
   // a verdict is a t30 check row. A coin without one, younger than maxWait, was still waiting (on its 30 s, or on a trade
@@ -184,9 +188,10 @@ function resume() {
   const judged = new Set((db.prepare(`SELECT mint FROM checks WHERE at_ms > ? AND stage = 't30'`).all(since) as any[]).map((x) => x.mint));
   for (const g of db.prepare(`SELECT sig FROM gaps WHERE at_ms > ? AND kind = 'feed_behind'`).all(since) as any[]) judged.add(g.sig);   // settled as a gap
   const waiting = (r: { mint: string; seen_ms: number }) => !judged.has(r.mint) && Date.now() - r.seen_ms < JUDGE.maxWait;
-  // The new stream starts at the tip: trades the old one hadn't delivered never come. A waiting coin is judged again only
-  // when the old stream's last saved trade is past its window; any other gets a feed_behind gap, never a verdict on a
-  // window with a hole in it (12-13 review).
+  // The new stream starts at the tip: the trades between the old stream's last saved one and the new stream's first never
+  // come. A waiting coin's verdict would read across them (its first 30 s span the restart), so with a trade feed each
+  // one gets a feed_behind gap, never a verdict with a hole in it (12-13 reviews; the first one judged again any coin
+  // whose first 60 slots were saved, but the verdict reads ~140). Without one, a coin is judged again as before.
   const lastSaved = mod.grpc ? ((db.prepare(`SELECT slot FROM trades WHERE rowid = (SELECT MAX(rowid) FROM trades)`).get() as { slot: number } | undefined)?.slot ?? 0) : Infinity;
   let rejudged = 0, holed = 0;
   for (const r of ls) {
@@ -203,13 +208,13 @@ function resume() {
       c.add({ sig: t.sig, slot: t.slot, seenMs: t.seen_ms, mint: t.mint, user: t.user, isBuy: !!t.is_buy, tokens: BigInt(t.tokens), quote: BigInt(t.quote), price: t.price, ixName: t.ix }, true);
     coins.set(r.mint, c);
     if (!waiting(r)) continue;
-    if (l.slot + JUDGE.windowSlots > lastSaved) { stats.behind++; holed++; insGap.run(Date.now(), "feed_behind", l.mint, "restart"); continue; }
+    if (mod.grpc) { stats.behind++; holed++; insGap.run(Date.now(), "feed_behind", l.mint, "restart"); continue; }
     rejudged++;
     c.tracing = false; c.evaluated = false;
     if (mod.metadata) c.metaDone = fetchMeta(l.uri, l.mint).then((m) => { c.meta = m; });
     scheduleJudge(c);
   }
-  if (rejudged || holed) console.log(`resume: ${rejudged} coins judged from disk, ${holed} left as feed_behind gaps (their window wasn't saved)`);
+  if (rejudged || holed) console.log(`resume: ${rejudged} coins judged from disk, ${holed} left as feed_behind gaps (their trades span the restart)`);
   let watched = 0;
   for (const p of db.prepare(`SELECT * FROM posts WHERE posted_ms > ?`).all(since) as any[]) {
     const c = coins.get(p.mint);
@@ -225,10 +230,11 @@ function resume() {
     watched++;
   }
   if (ls.length) console.log(`resumed ${ls.length} coins and ${watched} watches from disk`);
+  return lastSaved;
 }
 
 // ── start ────────────────────────────────────────────────────────────────────────────────────────────────────────────
-resume();
+const savedSlot = resume();
 await tg.init(cfg.channel);
 const onoff = (b: boolean) => (b ? "on" : "off");
 console.log(`assay silent run · config ${mod.file} · ${!mod.telegram ? "posting OFF" : tg.DRY ? "DRY (printing posts)" : `posting to ${cfg.channel}`}`);
@@ -236,7 +242,7 @@ console.log(`  feeds: grpc ${onoff(mod.grpc)}, websocket ${onoff(mod.websocket)}
 console.log(`  checks off: ${Object.entries(mod.checks).filter(([, v]) => !v).map(([k]) => k).join(", ") || "none"} · min_age ${cfg.minAge / 1000}s · watch ${cfg.watchFor / 60_000}m`);
 if (!mod.grpc && !mod.websocket) { console.error("both feeds are off: nothing to do (feeds.grpc / feeds.websocket in the config)"); process.exit(1); }
 if (!mod.grpc) console.warn("feeds.grpc is off: launches only, no trades. Every coin will read as dead at 0:30.");
-if (mod.grpc) void runGrpc(onTx);
+if (mod.grpc) void runGrpc(onTx, savedSlot);
 // systemd's restart sends SIGTERM: cancel the gRPC stream first so the next process gets the slot at once (11-26)
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => { cancelGrpc(); setTimeout(() => process.exit(0), 300); });
 if (mod.websocket) void runWebsocket((d: Decoded) => { for (const l of d.launches) onLaunch(l, "helius"); });

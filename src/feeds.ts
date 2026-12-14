@@ -8,10 +8,14 @@ import WebSocket from "ws";
 import { secret, websocketUrl } from "./keys.ts";
 import { mod } from "./config.ts";
 import { EVENT_AUTHORITY, MINT_AUTHORITY, decodeGrpc, decodeLogs, type Decoded } from "./pump.ts";
+import { feedSlots } from "./clock.ts";
 
 // lastSlot: the last transaction's slot (a reconnect replays from it). maxSlot: the highest slot delivered, which never
-// steps back on a replay: how far the trade feed has got (src/clock.ts).
-export const feedStats = { grpc: { txs: 0, reconnects: 0, lastSlot: 0, maxSlot: 0, lastMs: 0 }, helius: { notes: 0, reconnects: 0, lastMs: 0 } };
+// steps back on a replay: how far the trade feed has got (src/clock.ts). skips: subscriptions that left slots never
+// delivered (grpcSlots.holes).
+export const feedStats = { grpc: { txs: 0, reconnects: 0, lastSlot: 0, maxSlot: 0, lastMs: 0, skips: 0 }, helius: { notes: 0, reconnects: 0, lastMs: 0 } };
+/** The stream's slots and the ranges it jumped over (src/clock.ts `feedSlots`): a coin with a hole in its trades gets no verdict. */
+export const grpcSlots = feedSlots();
 // the package is CommonJS; its default export is the client class at runtime
 const Client: any = (ClientModule as any).default ?? ClientModule;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -28,7 +32,8 @@ let current: any = null;
 /** Cancel the open stream so its slot frees now (shutdown calls this). */
 export function cancelGrpc(): void { try { current?.cancel(); } catch {} }
 
-export async function runGrpc(onTx: (d: Decoded) => void): Promise<never> {
+/** `savedSlot`: the last saved trade's slot, where a process start's first subscription leaves off from. */
+export async function runGrpc(onTx: (d: Decoded) => void, savedSlot = 0): Promise<never> {
   const token = secret("grpc");
   let replay = true;
   // 12-03: ONE client for the process. A new Client on every reconnect opened a new gRPC channel each time and never closed
@@ -54,7 +59,9 @@ export async function runGrpc(onTx: (d: Decoded) => void): Promise<never> {
         const seen = Date.now();
         const slot = Number(u.transaction.slot);
         feedStats.grpc.txs++; feedStats.grpc.lastMs = seen; feedStats.grpc.lastSlot = slot; replay = true;
-        if (slot > feedStats.grpc.maxSlot) feedStats.grpc.maxSlot = slot;
+        const h = grpcSlots.delivered(slot);   // records a hole before max moves past it
+        feedStats.grpc.maxSlot = grpcSlots.max;
+        if (h) { feedStats.grpc.skips++; console.error(`[grpc] ${h.why === "tip" ? "started at the tip" : "replayed from later than asked"}: slots ${h.lo}–${h.hi} (${h.hi - h.lo + 1}) not delivered in full; coins launched up to ${h.hi} and not yet judged get no verdict`); }
         const d = decodeGrpc(u, seen);
         if (d && (d.launches.length || d.trades.length)) onTx(d);
       });
@@ -63,7 +70,9 @@ export async function runGrpc(onTx: (d: Decoded) => void): Promise<never> {
         transactions: { pump: { vote: false, failed: false, accountInclude: [EVENT_AUTHORITY], accountExclude: [], accountRequired: [] } },
         commitment: CommitmentLevel.PROCESSED,
       };
-      if (feedStats.grpc.lastSlot && replay) req.fromSlot = String(feedStats.grpc.lastSlot - 2);
+      const from = feedStats.grpc.lastSlot && replay ? feedStats.grpc.lastSlot - 2 : null;
+      if (from != null) req.fromSlot = String(from);
+      grpcSlots.subscribe(from, savedSlot);   // null: starts at the tip
       await new Promise<void>((res, rej) => stream.write(req, (e: Error | null) => (e ? rej(e) : res())));
       const ping = setInterval(() => stream.write({ ping: { id: 1 }, accounts: {}, slots: {}, transactions: {}, transactionsStatus: {}, blocks: {}, blocksMeta: {}, entry: {}, accountsDataSlice: [] }), 10_000);
       // a stream that goes silent for 30 s is dead even if nobody said so
