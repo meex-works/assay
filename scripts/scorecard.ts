@@ -8,8 +8,9 @@
 // the chain now, for every coin that was alive at 0:30 and is at least --min-age-days old, 100 accounts a call, only
 // the first 49 bytes of each (the discriminator and the flag), and cached in --cache so a rerun reads only new coins.
 // Graduation isn't "a good coin"; it is an outcome the 0:30 verdict never saw, so it can test the verdict.
-// Hours when the trade feed was dark (every coin reads dead at 0:30, so almost none are alive) are found from the data
-// and left out, and named in the output. No prices anywhere.
+// The trade feed's gaps are found from the data and left out, and named in the output (src/dark.ts): first each verdict
+// written before our trade feed reached its coin (or on a feed far behind, or for a coin it never reached), then the hours when the feed was
+// dark (every coin reads dead at 0:30, so almost none are alive). No prices anywhere.
 //
 // Posted vs control: run.ts holds back a fixed share of pure coins by the hash of the mint (post.control_share in
 // config/assay.yaml) and watches them unposted. The control group is picked by that same hash, not by the post's state:
@@ -20,7 +21,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { parse } from "yaml";
 import { PUMP } from "../src/pump.ts";
 import { isControl as isControlBy } from "../src/group.ts";
-import { darkHours, spans } from "../src/dark.ts";
+import { darkHours, spans, feedGap, type FeedGap } from "../src/dark.ts";
 
 const arg = (k: string, d?: string) => { const i = process.argv.indexOf(`--${k}`); return i >= 0 ? process.argv[i + 1] : d; };
 const DB = arg("db"), OUT = arg("out", "scorecard.json")!, CACHE = arg("cache", "outcomes.db")!, MIN_AGE = Number(arg("min-age-days", "3"));
@@ -51,24 +52,30 @@ const cache = new DatabaseSync(CACHE);
 cache.exec(`CREATE TABLE IF NOT EXISTS outcomes (mint TEXT PRIMARY KEY, curve TEXT, state TEXT, read_ms INTEGER)`);   // state: graduated | open | missing
 
 // ---- the population: every coin judged alive at 0:30, old enough to have had its chance
-const rows = db.prepare(`SELECT c.mint, c.result_json, l.seen_ms FROM checks c JOIN launches l USING (mint)
-  WHERE c.stage = 't30' AND l.seen_ms < ? ORDER BY l.seen_ms`).all(taken - MIN_AGE * DAY) as { mint: string; result_json: string; seen_ms: number }[];
+const rows = db.prepare(`SELECT c.mint, c.at_ms, c.result_json, l.seen_ms, l.grpc_ms FROM checks c JOIN launches l USING (mint)
+  WHERE c.stage = 't30' AND l.seen_ms < ? ORDER BY l.seen_ms, c.at_ms`).all(taken - MIN_AGE * DAY) as { mint: string; at_ms: number; result_json: string; seen_ms: number; grpc_ms: number | null }[];
 
-// per-hour judged and alive counts → the dark hours
+// per-hour judged and alive counts → the dark hours, over the verdicts the trade feed could support
 const hours = new Map<number, { judged: number; alive: number }>();
 const coins: { mint: string; seen: number; hour: number; v: any }[] = [];
 const seenMint = new Set<string>();
+const gapsOut: Record<FeedGap, number> = { no_feed: 0, before_feed: 0, judged_late: 0 };
+const gapWeek = new Map<number, number>();   // by hour, for the weekly series
+let gapAlive = 0;
 for (const r of rows) {
   if (seenMint.has(r.mint)) continue;   // one verdict per coin: the first at 0:30
   seenMint.add(r.mint);
   const h = Math.floor(r.seen_ms / HOUR) * HOUR, j = JSON.parse(r.result_json);
-  const s = hours.get(h) ?? { judged: 0, alive: 0 }; s.judged++;
+  const g = feedGap({ seenMs: r.seen_ms, grpcMs: r.grpc_ms, atMs: r.at_ms });
+  const s = hours.get(h) ?? { judged: 0, alive: 0 };
+  hours.set(h, s);   // an hour whose every verdict is a gap stays, with nothing judged: dark (an outage stays named)
+  if (g) { gapsOut[g]++; gapWeek.set(h, (gapWeek.get(h) ?? 0) + 1); if (j.alive === true) gapAlive++; continue; }
+  s.judged++;
   // alive = past the independent-buyers gate. A verdict that isn't dead can still be alive: false (too few independent
   // buyers once the clusters are counted); those coins were never candidates, so they aren't in the population.
   if (j.alive === true) { s.alive++; coins.push({ mint: r.mint, seen: r.seen_ms, hour: h, v: j }); }
-  hours.set(h, s);
 }
-// the dark hours (src/dark.ts: under 100 launches, or far fewer alive than the hours around it)
+// the dark hours (src/dark.ts: under 100 verdicts the feed supported, or far fewer alive than the hours around it)
 const hourList = [...hours].sort((a, b) => a[0] - b[0]);
 const dark = darkHours(hours);
 const ranges = spans(dark);
@@ -156,16 +163,20 @@ const byCheck = Object.fromEntries(checkNames.map((name) => {
     failShare: +(fail.n / Math.max(1, pass.n + fail.n + unknown.n)).toFixed(4),
     lift: base.rate != null && fail.rate ? +(base.rate / fail.rate).toFixed(2) : null }];
 }));
-// week by week (weeks start Monday, UTC): how many were judged and alive, and how the population did
+// week by week (weeks start Monday, UTC): how many were judged, how many of those the trade feed couldn't support, how
+// many of the rest were alive (outside the dark hours too: aliveShare), and how the population did
 const weekOf = (ms: number) => { const d = new Date(ms); d.setUTCHours(0, 0, 0, 0); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
-const weeks = new Map<string, { judged: number; alive: number; darkHours: number; pop: { mint: string }[] }>();
+const weeks = new Map<string, { judged: number; feedGaps: number; alive: number; darkHours: number; lit: number; litAlive: number; pop: { mint: string }[] }>();
+const week = (h: number) => { const k = weekOf(h); let w = weeks.get(k); if (!w) weeks.set(k, (w = { judged: 0, feedGaps: 0, alive: 0, darkHours: 0, lit: 0, litAlive: 0, pop: [] })); return w; };
 for (const [h, s] of hourList) {
-  const w = weeks.get(weekOf(h)) ?? { judged: 0, alive: 0, darkHours: 0, pop: [] };
-  w.judged += s.judged; w.alive += s.alive; if (dark.has(h)) w.darkHours++;
-  weeks.set(weekOf(h), w);
+  const w = week(h);
+  w.judged += s.judged; w.alive += s.alive;
+  if (dark.has(h)) w.darkHours++; else { w.lit += s.judged; w.litAlive += s.alive; }
 }
+for (const [h, n] of gapWeek) { const w = week(h); w.judged += n; w.feedGaps += n; }
 for (const c of pop) weeks.get(weekOf(c.hour))!.pop.push(c);
-const weekly = [...weeks].sort().map(([week, w]) => ({ week, judged: w.judged, alive: w.alive, darkHours: w.darkHours, ...rate(w.pop) }));
+const weekly = [...weeks].sort().map(([week, w]) => ({ week, judged: w.judged, feedGaps: w.feedGaps, alive: w.alive, darkHours: w.darkHours,
+  aliveShare: w.lit ? +(w.litAlive / w.lit).toFixed(4) : null, ...rate(w.pop) }));
 const pure = pop.filter((c) => c.v.pure === true), notPure = pop.filter((c) => c.v.pure !== true);   // everyone here is alive
 const group = (ps: any[]) => {
   const old = ps.filter((p) => p.seen_ms < taken - MIN_AGE * DAY);
@@ -177,7 +188,7 @@ const iso = (ms: number) => new Date(ms).toISOString().slice(0, 16) + "Z";
 const out = {
   made: new Date().toISOString(), backupTaken: iso(taken), takenFrom: TAKEN != null ? "--taken" : "_backup", minAgeDays: MIN_AGE, controlShare: share,
   window: { from: rows.length ? iso(rows[0].seen_ms) : null, to: iso(taken - MIN_AGE * DAY) },
-  judged: seenMint.size, aliveAt30s: coins.length, darkHoursLeftOut: ranges.map(([a, b]) => [iso(a), iso(b)]), darkCoinsLeftOut: coins.length - pop.length,
+  judged: seenMint.size, feedGapsLeftOut: { ...gapsOut, alive: gapAlive }, aliveAt30s: coins.length, darkHoursLeftOut: ranges.map(([a, b]) => [iso(a), iso(b)]), darkCoinsLeftOut: coins.length - pop.length,
   population: pop.length, outcomes: { graduated: pop.filter((c) => known.get(c.mint) === "graduated").length, open: pop.filter((c) => known.get(c.mint) === "open").length, missing: pop.filter((c) => known.get(c.mint) === "missing").length },
   overall: rate(pop), pure: rate(pure), notPure: rate(notPure), pureLift: rate(pure).rate != null && rate(notPure).rate ? +((rate(pure).rate as number) / (rate(notPure).rate as number)).toFixed(2) : null,
   byCheck, posted: group(postedRows), control: group(controlRows), neither: posts.length - postedRows.length - controlRows.length,
@@ -185,12 +196,12 @@ const out = {
 };
 writeFileSync(OUT, JSON.stringify(out, null, 1));
 const pc = (x: number | null) => (x == null ? "—" : `${(x * 100).toFixed(2)}%`);
-console.log(`window ${out.window.from} → ${out.window.to} · judged ${out.judged.toLocaleString()} · alive at 0:30 ${out.aliveAt30s.toLocaleString()} · dark hours left out: ${ranges.length} spans (${out.darkCoinsLeftOut} coins)`);
+console.log(`window ${out.window.from} → ${out.window.to} · judged ${out.judged.toLocaleString()} · left out for the trade feed: before it reached the coin ${gapsOut.before_feed.toLocaleString()}, never delivered ${gapsOut.no_feed.toLocaleString()}, on a feed far behind ${gapsOut.judged_late.toLocaleString()} (${gapAlive} alive among all of these) · alive at 0:30 ${out.aliveAt30s.toLocaleString()} · dark hours left out: ${ranges.length} spans (${out.darkCoinsLeftOut} coins)`);
 console.log(`population ${out.population.toLocaleString()} · graduated ${out.outcomes.graduated} · overall ${pc(out.overall.rate)} · pure ${pc(out.pure.rate)} (n ${out.pure.n}) vs not ${pc(out.notPure.rate)} · lift ${out.pureLift}`);
 console.log(`dark: ${out.darkHoursLeftOut.map(([a, b]) => `${a.slice(5, 13)}→${b.slice(5, 13)}`).join(", ") || "none"}`);
 for (const [k, v] of Object.entries(byCheck) as any) {
   const base = v.compare === "pass" ? v.pass : v.notFailed;
   console.log(`  ${k.padEnd(18)} ${v.compare === "pass" ? "pass" : "not failed"} ${pc(base.rate)} (n ${base.n}) · fail ${pc(v.fail.rate)} (n ${v.fail.n}) · lift ${v.lift ?? "—"}`);
 }
-for (const w of weekly) console.log(`  week ${w.week}  judged ${w.judged.toLocaleString().padStart(7)} · alive ${String(w.alive).padStart(5)} · dark h ${String(w.darkHours).padStart(3)} · graduated ${pc(w.rate)} (n ${w.n})`);
+for (const w of weekly) console.log(`  week ${w.week}  judged ${w.judged.toLocaleString().padStart(7)} · feed gaps ${w.feedGaps.toLocaleString().padStart(7)} · alive ${String(w.alive).padStart(5)} (${pc(w.aliveShare)} of the lit rest) · dark h ${String(w.darkHours).padStart(3)} · graduated ${pc(w.rate)} (n ${w.n})`);
 console.log(`posted ${JSON.stringify(out.posted)}\ncontrol ${JSON.stringify(out.control)}\nrpc calls ${calls} → ${OUT}`);

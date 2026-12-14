@@ -153,6 +153,8 @@ const ROWS = [
 ];
 const sides = (c) => ({ a: c.compare === "pass" ? c.pass : c.notFailed, f: c.fail, la: c.compare === "pass" ? "passed" : "not failed" });
 const overlap = (x, y) => x && y && x.lo <= y.hi && y.lo <= x.hi;
+// coins with real buyers left out: launched in a dark hour, or their verdict written before the feed reached them or late
+const leftOut = (sc) => sc.darkCoinsLeftOut + (sc.feedGapsLeftOut?.alive ?? 0);
 const darkSpans = (sc) => sc.darkHoursLeftOut.map(([a, b]) => [Date.parse(a), Date.parse(b)]).sort((x, y) => (y[1] - y[0]) - (x[1] - x[0]));
 // What the last data build knows (/data/manifest.json): its files, and the gaps in our trade feed. Dark hours (down or
 // mostly down) go by launch hour, the scorecard's rule; short stalls the hourly rule can't catch go by when the verdict
@@ -215,7 +217,7 @@ function renderScorecard(sc) {
     ["Judged at 0:30", n0(sc.judged), `${dayUTC(from)} – ${dayUTC(to)}`],
     ["With real buyers", n0(sc.population), "the coins scored here"],
     ["Graduated", pct1(o.rate), `${n0(o.graduated)} coins · range ${(o.ci95.lo * 100).toFixed(1)}–${pct1(o.ci95.hi)}`],
-    ["Left out", n0(sc.darkCoinsLeftOut), "coins with real buyers, judged while our trade feed was down"],
+    ["Left out", n0(leftOut(sc)), "coins with real buyers, judged while our trade feed was down or behind"],
   ]);
   $("#sc-ref").textContent = `all coins, ${pct1(o.rate)}`;
   $("#sc-axis").append(dotAxis());
@@ -280,7 +282,8 @@ function renderScorecard(sc) {
   ], 0.3, [0, 0.1, 0.2, 0.3], "Share that graduated: posted against held back", $("#iv-grad").clientWidth));
   $("#vs-note").textContent = vsCall(sc) === "Too few to call yet" ? "The ranges overlap. We’ll say more once a few hundred more pure coins are in." : "";
   const dark = darkSpans(sc);
-  $("#dark-text").textContent = `${dark.length} gaps, ${n0(sc.darkCoinsLeftOut)} coins with real buyers. The long one ran from ${whenUTC(dark[0][0])} to ${whenUTC(dark[0][1])}, when every coin looked dead.`;
+  const behind = sc.feedGapsLeftOut ? sc.feedGapsLeftOut.before_feed + sc.feedGapsLeftOut.no_feed + sc.feedGapsLeftOut.judged_late : 0;
+  $("#dark-text").textContent = `${dark.length} gaps${behind ? ` and ${n0(behind)} verdicts the feed couldn’t support (it hadn’t reached the coin yet, never did, or ran far behind)` : ""}: ${n0(leftOut(sc))} coins with real buyers left out. The long gap ran from ${whenUTC(dark[0][0])} to ${whenUTC(dark[0][1])}, when every coin looked dead.`;
 }
 
 // Share graduated by launch week; a week the feed missed entirely is hatched, part-weeks are lighter.
@@ -413,7 +416,10 @@ function renderStats(s, g) {
   // the gaps inside these 24 hours, as far as the last data build knows
   const from = s.now - 86_400_000, said = [];
   for (const [a, b] of g?.dark ?? []) if (b > from && a < s.now) said.push([a, `hours our trade feed was down or mostly down (${whenUTC(a)} to ${whenUTC(b)}), when almost every coin read dead`]);
-  for (const x of g?.stalls ?? []) if (x.to > from && x.from < s.now) said.push([x.from, `a stall in our trade feed (${x.when}, ${x.why}): ${allRead(x)} judged then read dead`]);
+  // one or two stalls by name; more as one line (before 13 Dec the feed fell behind most hours)
+  const st = (g?.stalls ?? []).filter((x) => x.to > from && x.from < s.now);
+  if (st.length > 2) said.push([st[0].from, `${st.length} stalls in our trade feed, when it ran behind the chain: ${allRead(st.reduce((a, x) => ({ coins: a.coins + x.coins, dead: a.dead + x.dead }), { coins: 0, dead: 0 }))} judged then read dead`]);
+  else for (const x of st) said.push([x.from, `a stall in our trade feed (${x.when}, ${x.why}): ${allRead(x)} judged then read dead`]);
   said.sort((x, y) => x[0] - y[0]);
   $("#stats-note").hidden = !said.length;
   $("#stats-note").textContent = said.length ? `These 24 hours include ${said.map((x) => x[1]).join("; and ")}.` : "";
