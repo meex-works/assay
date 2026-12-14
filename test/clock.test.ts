@@ -4,7 +4,7 @@
 // "dead, 0 buyers" and filled its curve.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clockOf, feedSlots, holed, judgeWhen, reached, reconcile, type JudgeOpts } from "../src/clock.ts";
+import { CHAIN, chainClock, clockOf, feedSlots, holed, judgeWhen, reached, reconcile, type JudgeOpts } from "../src/clock.ts";
 
 const S = 1797175721690, L = 481058208, G = 1797175798698;   // JEMO: first seen (Helius), launch slot, the stream's copy
 // the stream's progress around it: arrival offset (s) → slot offset of the launch it delivered, every ~5 s
@@ -158,6 +158,168 @@ test("judgeWhen: a hole in a coin's trades is no verdict, asked before anything 
   assert.deepEqual(judgeWhen(s, S + 30_000, NEW_11, O, f.holes), { skipped: true });
   assert.deepEqual(judgeWhen({ ...s, slot: NEXT_11 }, S + 30_000, NEXT_11 + 60, O, f.holes), { now: true });
   assert.deepEqual(judgeWhen({ ...s, feedMs: null }, S + 600_000, 0, O, f.holes), { skipped: true });   // before giving up
+});
+
+// Helius's launches on 12-11 from 06:43:30 UTC, read from the 12-13 backup: [ms after 06:43:30.000, slots after
+// 480105851]. The first is Attrq46N (Helius at .223, the stream's copy of the launch at .244); slots ran ~215 ms.
+const T0 = Date.UTC(2026, 11, 11, 6, 43, 30), B = 480105851;
+const HELIUS: [number, number][] = [[223, 0], [1515, 6], [2852, 13], [3446, 16], [12224, 56], [12397, 57], [17436, 81],
+  [21139, 99], [21983, 102], [23367, 108], [24370, 112], [24436, 113], [26967, 124], [30590, 142], [32061, 148], [34039, 157]];
+const C = { ...CHAIN, rateMs: 10_000, rateSlots: 20 };   // the sample spans 34 s; the engine waits for 60 s of sightings
+/** A chain clock fed `pts` ([ms after base, slots after slot0]) as the engine had them at `now`, each `late` ms late. */
+const clockOf2 = (pts: [number, number][], base: number, slot0: number, now = Infinity, late = 0, o = C) => {
+  const c = chainClock(o); for (const [ms, d] of pts) if (base + ms + late <= now) c.saw(slot0 + d, base + ms + late); return c;
+};
+const chainOf = (now = Infinity) => clockOf2(HELIUS, T0, B, now);
+const ATTR = { seenMs: T0 + 223, feedMs: T0 + 244, slot: B };
+
+test("chainClock: the chain's slot at a time, through the most on-time sighting near it", () => {
+  const c = chainOf();
+  assert.equal(c.at(T0 + 222), null);
+  // a sighting's time is when it reached us: the one at 3,446 (slot 16), at the 215.4 ms a slot of the sightings kept,
+  // puts the chain a slot past Attrq46N's own sighting at .223
+  assert.equal(c.at(T0 + 223), B + 1);
+  assert.equal(c.at(T0 + 30_223), B + 141);   // Attrq46N + 30 s: 124 at 26,967 and 142 at 30,590; 60 was the rule
+  assert.equal(c.at(T0 + 30_590), B + 142);
+  assert.equal(c.at(T0 + 64_039), B + 296);   // 30 s past the newest (34,039): 139 slots on at the rate
+  assert.equal(c.at(T0 + 64_040), null);      // further: Helius down
+  c.saw(B + 150, T0 + 40_000);                // an older slot shown late: ignored
+  c.saw(B + 170, T0 + 33_000);                // a time before the newest: ignored
+  assert.equal(c.at(T0 + 41_000), B + 191);
+  assert.equal(c.at(T0 + 33_500), B + 156);
+  const k = clockOf2(HELIUS, T0, B, Infinity, 0, { ...C, keepMs: 10_000 });   // keeps 10 s before the newest: from 24,370
+  assert.equal(k.at(T0 + 24_369), null);
+  const one = chainClock(C); one.saw(1000, 5000); one.saw(1005, 5000);   // one read, one ms: no rate, never Infinity
+  assert.equal(one.at(5000), 1005);
+  assert.equal(one.at(20_000), 1005);
+});
+
+test("the engine's options on the 12-11 sample: 34 s of sightings is short of a rate, so the sightings alone", () => {
+  const c = clockOf2(HELIUS, T0, B, Infinity, 0, CHAIN);
+  assert.equal(c.at(T0 + 30_223), B + 140);   // between 124 at 26,967 and 142 at 30,590
+  assert.equal(c.timeOf(B + 3), T0 + 869);    // half way from 6 slots in 1,292 ms
+  assert.equal(c.at(T0 + 64_039), B + 157);   // past the newest: its slot, never a guess further
+});
+
+test("chainClock: a sighting drops every earlier one it proves late, not only the last", () => {
+  // slot 1000 at 0 on time; 1050 and 1060 shown ~9 s late, 10 slots apart in 2.1 s (consistent with each other);
+  // then 1110 at 23 s, on time: 50 and 60 slots in 0.9 s and 3 s, under 100 ms a slot, so both earlier ones were late
+  const c = chainClock(CHAIN);
+  c.saw(1000, 0); c.saw(1050, 20_000); c.saw(1060, 22_140); c.saw(1110, 23_000);
+  assert.equal(c.timeOf(1055), 11_500);   // between 1000 and 1110 alone (no rate yet: 23 s of sightings)
+});
+
+test("chainClock: when the chain reached a slot", () => {
+  const c = chainOf(), t = (d: number) => Math.round(c.timeOf(B + d)! - T0);
+  assert.equal(t(0), -184);                   // 407 ms before Attrq46N's own sighting, by the same rate
+  assert.equal(t(3), 462);
+  assert.equal(t(-200), -42_855);             // before the oldest: the rate back from it
+  assert.equal(t(158), 33_847);               // just past the newest: the sightings near it
+  assert.equal(t(400), 86_378);               // far past it: the rate on from the newest
+  const one = chainClock(C); one.saw(B + 10, T0 + 20_000);   // no rate yet (a start)
+  assert.equal(one.timeOf(B + 10), T0 + 20_000);
+  assert.equal(one.timeOf(B), -Infinity);     // earlier than anything kept
+  assert.equal(one.timeOf(B + 11), null);
+});
+
+test("a stream that pauses part way through a coin's first 30 s: judged once it has the chain's 30 s, not 60 slots", () => {
+  const at30 = ATTR.feedMs + 30_000, later = at30 + 16_000;
+  // the stream delivered Attrq46N and its next 70 slots (~15 s), then went quiet: the old rule judged it here
+  assert.deepEqual(judgeWhen(ATTR, at30, B + 70, O), { now: true });
+  assert.deepEqual(judgeWhen(ATTR, at30, B + 70, O, [], chainOf(at30)), { wait: 1000 });
+  assert.deepEqual(judgeWhen(ATTR, at30, B + 138, O, [], chainOf(at30)), { wait: 1000 });
+  assert.deepEqual(judgeWhen(ATTR, at30, B + 139, O, [], chainOf(at30)), { now: true });
+  assert.deepEqual(judgeWhen(ATTR, later, B + 138, O, [], chainOf(later)), { wait: 1000 });   // the same target later
+  assert.deepEqual(judgeWhen(ATTR, later, B + 139, O, [], chainOf(later)), { now: true });
+  assert.deepEqual(judgeWhen(ATTR, ATTR.seenMs + 600_000, B + 70, O, [], chainOf()), { giveUp: true });   // never: a gap
+});
+
+test("a stall in our own thread: the Helius sightings it held, stamped when it ended, don't pull the target down", () => {
+  // the same sightings, those from 12.5 s to 30 s held to 30,000 (as a stall holds every message, the stream's too)
+  const st = chainClock(C); let k = 0;
+  for (const [ms, d] of HELIUS) st.saw(B + d, ms > 12_500 && ms < 30_000 ? T0 + 30_000 + k++ : T0 + ms);
+  assert.deepEqual(judgeWhen(ATTR, T0 + 30_244, B + 138, O, [], st), { wait: 1000 });
+  assert.deepEqual(judgeWhen(ATTR, T0 + 30_244, B + 139, O, [], st), { now: true });   // as without the stall
+  assert.equal(st.timeOf(B + 108)! - T0 < 23_367, true);   // held to 30,003, read back from the sightings around it
+});
+
+// Not seen: a stall in our own thread over 60 s. Built on the measured slot time: slot k at k × 214 ms, a launch every
+// 2 s, each shown by Helius 150 ms late; from 300 s the thread stalls 90 s and every sighting in it is stamped 390 s.
+const SLOT = 214, STALL = 300_000, HELD = 90_000;
+const stalled = (now: number) => {
+  const c = chainClock(CHAIN);
+  for (let t = 0; t < 900_000; t += 2000) {
+    const slot = Math.floor(t / SLOT), ms = slot * SLOT + 150, at = ms >= STALL && ms < STALL + HELD ? STALL + HELD : ms;
+    if (at <= now) c.saw(slot, at);
+  }
+  return c;
+};
+
+test("a stall over 60 s: a held burst keeps only its last sighting, and the chain's 30 s is 140 slots throughout", () => {
+  for (const off of [1000, 10_000, 31_000, 60_000, 89_000]) {   // launched this far into the stall, seen when it ended
+    const slot = Math.floor((STALL + off) / SLOT), s = { seenMs: STALL + HELD, feedMs: STALL + HELD, slot }, now = s.seenMs + 30_000;
+    assert.deepEqual(judgeWhen(s, now, slot + 139, O, [], stalled(now)), { wait: 1000 }, `+${off}`);
+    assert.deepEqual(judgeWhen(s, now, slot + 140, O, [], stalled(now)), { now: true }, `+${off}`);
+  }
+  const c = stalled(Infinity), launch = Math.floor((STALL + 31_000) / SLOT);
+  assert.ok(Math.abs(c.timeOf(launch)! - launch * SLOT) < 400);   // held to 390 s, read back to ~331 s
+});
+
+test("a stream on time is judged at about 30 s; with Helius down the 60-slot floor is all there is", () => {
+  const at30 = ATTR.feedMs + 30_000;
+  // the stream's own launches (its trades aren't kept that far back): 124 at 26,930, 142 at 30,548
+  assert.deepEqual(judgeWhen(ATTR, at30, B + 124, O, [], chainOf(at30)), { wait: 1000 });
+  assert.deepEqual(judgeWhen(ATTR, T0 + 30_548, B + 142, O, [], chainOf(T0 + 30_548)), { now: true });
+  assert.deepEqual(judgeWhen(ATTR, ATTR.feedMs + 29_000, B + 200, O, [], chainOf()), { wait: 1000 });   // the clock still rules
+  assert.deepEqual(judgeWhen(ATTR, at30, B + 59, O, [], chainClock(C)), { wait: 1000 });
+  assert.deepEqual(judgeWhen(ATTR, at30, B + 60, O, [], chainClock(C)), { now: true });
+  // Helius quiet since 34,039 (B + 157): a coin first seen at +60 s isn't held to a slot guessed 56 s past the newest
+  const late = { seenMs: T0 + 60_000, feedMs: T0 + 60_000, slot: B + 300 };
+  assert.deepEqual(judgeWhen(late, T0 + 90_000, B + 359, O, [], chainOf()), { wait: 1000 });
+  assert.deepEqual(judgeWhen(late, T0 + 90_000, B + 360, O, [], chainOf()), { now: true });
+});
+
+test("a Helius running late: the coin's window is read on Helius's clock at both ends, so it stays 30 s", () => {
+  // 54Aoxeh7 (slot +56): the stream's copy at 12,129, Helius's 95 ms later. Then the same with every Helius sighting
+  // 5 s late (not seen; the case the anchor is for): the target doesn't move.
+  const c = { seenMs: T0 + 12_129, feedMs: T0 + 12_129, slot: B + 56 }, at30 = c.feedMs + 30_000;
+  for (const late of [0, 5000]) {
+    const k = clockOf2(HELIUS, T0, B, at30, late);
+    assert.deepEqual(judgeWhen(c, at30, B + 194, O, [], k), { wait: 1000 }, `${late}`);
+    assert.deepEqual(judgeWhen(c, at30, B + 195, O, [], k), { now: true }, `${late}`);
+  }
+});
+
+// 4P95cUk4 on 12-09: only the stream saw it, 232 s after the chain did (slot 479565205, first seen 22:34:23.793 UTC).
+// Helius's launches near its slot then and near its first 30 s: [ms after it was first seen, slots after its slot].
+const P = 479565205, PS = 1796855663793;
+const P_HELIUS: [number, number][] = [[-234711, -11], [-232338, 1], [-230096, 12], [-228575, 20], [-228009, 22],
+  [-226698, 28], [-226244, 30], [-221977, 49], [-221951, 50], [-221088, 53], [-218513, 64], [-217261, 70], [-217142, 71],
+  [-216682, 73], [-216599, 74], [-215649, 78], [-214847, 82], [-211419, 97], [-210121, 103], [-210024, 104], [-207545, 117],
+  [-206666, 120], [-205863, 124], [-204607, 130], [-203829, 134], [-202485, 139], [-198830, 157], [-198329, 159],
+  [-196326, 169], [-194529, 177], [-193614, 182], [-192881, 185], [24065, 1204], [24957, 1207], [26627, 1215], [27000, 1217],
+  [28607, 1225], [29394, 1229]];
+// and every Helius launch from 976 ms before it was first seen: a clock that started then (a restart)
+const P_SINCE: [number, number][] = [[-976, 1084], [-128, 1088], [1376, 1095], [1979, 1098], [2251, 1100], [3418, 1104],
+  [3699, 1107], [4364, 1110], [5309, 1115], [6203, 1119], [6529, 1121], [11075, 1143], [11667, 1145], [13493, 1154],
+  [19075, 1180], [20015, 1185], [20676, 1188], [20871, 1189], [21209, 1190], [21525, 1192], [22198, 1194], [22894, 1198],
+  [23447, 1200], [24065, 1204], [24957, 1207], [26627, 1215], [27000, 1217], [28607, 1225], [29394, 1229]];
+const P4 = { seenMs: PS, feedMs: PS, slot: P };
+
+test("a coin only a lagging stream saw: its 30 s run from when the chain reached its slot, not from when we saw it", () => {
+  const c = clockOf2(P_HELIUS, PS, P, PS + 30_000), at30 = PS + 30_000;
+  assert.equal(c.at(at30), P + 1231);           // 30 s after we saw it: the slots of the 4 min after its window
+  assert.equal(Math.round((c.timeOf(P)! - PS) / 1000), -233);
+  assert.deepEqual(judgeWhen(P4, at30, P + 139, O, [], c), { wait: 1000 });
+  assert.deepEqual(judgeWhen(P4, at30, P + 140, O, [], c), { now: true });   // the chain's 30 s after its slot
+});
+
+test("a coin from before the clock's oldest sighting (a restart, Helius back from an outage): the 60-slot floor", () => {
+  const at30 = PS + 30_000;
+  for (const c of [clockOf2(P_SINCE, PS, P, PS + 5000), clockOf2(P_SINCE, PS, P, at30)]) {   // no rate yet; a rate
+    assert.deepEqual(judgeWhen(P4, at30, P + 59, O, [], c), { wait: 1000 });
+    assert.deepEqual(judgeWhen(P4, at30, P + 60, O, [], c), { now: true });
+  }
 });
 
 test("reconcile: a stream running late isn't a stream that missed the launch", () => {

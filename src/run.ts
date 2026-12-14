@@ -14,7 +14,7 @@ import { rpcStats } from "./rpc.ts";
 import { priceStats } from "./price.ts";
 import { db, insCheck, insGap, insMetric, insPost, pruneTradesChunk, saveLaunch, saveTrade, setMeta, tradeAt, tradeBounds, tx } from "./store.ts";
 import { firstKeep, pacedPrune } from "./prune.ts";
-import { judgeWhen, reached, reconcile } from "./clock.ts";
+import { chainClock, judgeWhen, reached, reconcile } from "./clock.ts";
 import { isControl as isControlBy } from "./group.ts";
 
 // 12-03: SQLite's default cache is 2 MB; against a large database on network storage nearly every index write was a disk
@@ -32,6 +32,7 @@ const isControl = (mint: string) => isControlBy(mint, CONTROL_SHARE);   // the s
 // ── launches ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 const seenBy = new Map<string, { grpc?: number; helius?: number; slot: number }>();
 let heliusSlot = 0;   // the newest launch slot Helius has shown: how far behind the trade feed is, in the per-minute metric
+const chain = chainClock();   // Helius's slots by time: the slot a coin's first 30 s end at (src/clock.ts)
 function onLaunch(l: Launch, source: "grpc" | "helius") {
   // one reconciliation per launch: a copy that comes after its launch was reconciled (a stream over 10 min late) starts no
   // second one, or a helius_only would be followed by a grpc_only for the same mint
@@ -41,6 +42,7 @@ function onLaunch(l: Launch, source: "grpc" | "helius") {
   saveLaunch(l, source);
   source === "grpc" ? stats.grpcLaunches++ : stats.heliusLaunches++;
   if (source === "helius" && l.slot > heliusSlot) heliusSlot = l.slot;
+  if (source === "helius") chain.saw(l.slot, l.seenMs);
   const known = coins.get(l.mint);
   if (known) { if (source === "grpc") known.feedMs ??= l.seenMs; return; }   // set once: a replayed copy never moves the clock
   stats.launches++;
@@ -52,8 +54,9 @@ function onLaunch(l: Launch, source: "grpc" | "helius") {
 }
 
 // ── when to judge: on the trade feed's clock (src/clock.ts) ──────────────────────────────────────────────────────────
-// windowSlots 60: the judge waits until the feed is this far past the launch (~13 s of chain at the ~214 ms slots measured
-// 12-08→12-11; chosen as ~24 s at 400 ms). Slots the feed never delivered are the holes' job, not this one's.
+// The judge waits until the feed has delivered the chain's first min_age after the launch, read off Helius's slots by
+// time (chainClock); windowSlots 60 is the floor, and all there is without Helius (~13 s of chain at the ~214 ms slots
+// measured 12-08→12-11). Slots the feed never delivered are the holes' job.
 const JUDGE = { minAge: cfg.minAge, maxWait: 10 * 60_000, windowSlots: 60, poll: 1000 };
 const PAST_SLOTS = 10;         // a feed this far past a launch's slot without its copy missed it (the gaps loop)
 const LATE_POST_MS = 60_000;   // judging started this long after the first sighting: the verdict is kept, but not posted
@@ -61,7 +64,7 @@ const feedSlot = () => (mod.grpc ? feedStats.grpc.maxSlot : Infinity);   // no t
 function scheduleJudge(c: Coin) {
   const now = Date.now(), at = feedSlot();
   c.feedMs = reached({ seenMs: c.launch.seenMs, feedMs: c.feedMs, slot: c.launch.slot }, now, at);
-  const w = judgeWhen({ seenMs: c.launch.seenMs, feedMs: c.feedMs, slot: c.launch.slot }, now, at, JUDGE, grpcSlots.holes);
+  const w = judgeWhen({ seenMs: c.launch.seenMs, feedMs: c.feedMs, slot: c.launch.slot }, now, at, JUDGE, grpcSlots.holes, chain);
   // the stream jumped over some of its trades (a subscription at the tip): they never come, so no verdict
   if ("skipped" in w) { stats.behind++; insGap.run(Date.now(), "feed_behind", c.launch.mint, "skipped"); return; }
   if ("giveUp" in w) { stats.behind++; insGap.run(Date.now(), "feed_behind", c.launch.mint, ""); return; }

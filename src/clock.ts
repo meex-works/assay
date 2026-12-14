@@ -66,21 +66,115 @@ export function feedSlots(o: { keep: number; tolerance: number } = { keep: 100, 
 /**
  * A coin launched at `slot` has slots the feed never delivered in what its verdict reads: every hole recorded before
  * the verdict that ends at or after its launch slot. The verdict reads all the coin's trades so far (its first 30 s on
- * its clock, ~140 slots at the ~214 ms slots of 12-08→12-11), not only the `windowSlots` the judge waits for.
+ * its clock, ~140 slots at the ~214 ms slots of 12-08→12-11). The judge waits for that much of the chain while Helius is
+ * up, but only `windowSlots` without it, and a hole anywhere after the launch is trades the verdict never saw.
  */
 export const holed = (slot: number, hs: readonly Hole[]): boolean => hs.some((h) => h.hi >= slot);
 
 /**
+ * The chain's slot by wall time, from the launches the on-time feed (Helius) showed. The judge waits for the trade
+ * feed to deliver the chain's first 30 s after a coin's launch, however long a slot takes. A fixed slot count can't:
+ * 60 slots were chosen as ~24 s at 400 ms, slots measured ~214 ms (12-08→12-11), and a stream that paused part way
+ * through a coin's first 30 s then replayed on time had it judged on ~13 s of trades.
+ * A sighting's time is when it reached us: never before the chain reached its slot, and sometimes well after (a stall
+ * in our own thread holds every Helius message and stamps them all when it ends). A sighting whose slot is further on
+ * than `minSlotMs` a slot allows since the one before proves that one late, and it is dropped: a held burst keeps only
+ * its last, near on time. And the clock runs through the most on-time sighting near the time asked: the highest slot
+ * any sighting within `extrapolateMs` puts there at the rate over the sightings kept. Launches are sparse (one every
+ * ~2 s, gaps up to ~10 s) and the rate fills between them.
+ * With no sighting that near (Helius quiet), between two sightings is interpolated, and past the newest is Helius
+ * down: null. Before the rate is known (sightings spanning `rateMs` and `rateSlots`, from a start), the sightings alone.
+ */
+export type ChainView = { at(ms: number): number | null; timeOf(slot: number): number | null };
+export const NO_CHAIN: ChainView = { at: () => null, timeOf: () => null };
+export type ChainOpts = { keepMs: number; extrapolateMs: number; rateMs: number; rateSlots: number; minSlotMs: number };
+export const CHAIN: ChainOpts = { keepMs: 15 * 60_000, extrapolateMs: 30_000, rateMs: 60_000, rateSlots: 100, minSlotMs: 100 };
+export function chainClock(o: ChainOpts = CHAIN) {
+  const pts: { ms: number; slot: number }[] = [];
+  /** The index of the first point whose `k` is at or past `v`; pts.length if none. */
+  const from = (k: "ms" | "slot", v: number) => {
+    let lo = 0, hi = pts.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (pts[m][k] >= v) hi = m; else lo = m + 1; }
+    return lo;
+  };
+  /** ms a slot over the sightings kept; none until they span `rateMs` and `rateSlots` (sightings in one read share a ms). */
+  const msPerSlot = () => {
+    const f = pts[0], l = pts[pts.length - 1];
+    return pts.length >= 2 && l.ms - f.ms >= o.rateMs && l.slot - f.slot >= o.rateSlots ? (l.ms - f.ms) / (l.slot - f.slot) : null;
+  };
+  const H = o.extrapolateMs;
+  return {
+    /** A launch the on-time feed showed: its slot, when it showed it. Older slots or times than the newest are ignored;
+     *  newer ones drop the sightings they prove late. */
+    saw(slot: number, ms: number) {
+      const last = pts[pts.length - 1];
+      if (last && (slot <= last.slot || ms < last.ms)) return;
+      for (let l = pts[pts.length - 1]; l && ms - l.ms < (slot - l.slot) * o.minSlotMs; l = pts[pts.length - 1]) pts.pop();
+      pts.push({ ms, slot });
+      while (pts[0].ms < ms - o.keepMs) pts.shift();
+    },
+    /** The chain's slot at `ms`; null before the oldest sighting kept, or over `extrapolateMs` after the newest. */
+    at(ms: number): number | null {
+      const i = from("ms", ms + 1) - 1;   // the newest point at or before ms
+      if (i < 0) return null;
+      const p = pts[i], q = pts[i + 1], r = msPerSlot();
+      let best = -Infinity;
+      if (r != null) for (let j = from("ms", ms - H); j < pts.length && pts[j].ms <= ms + H; j++) {
+        best = Math.max(best, pts[j].slot + Math.floor((ms - pts[j].ms) / r));
+      }
+      if (best > -Infinity) return best;
+      if (q) return p.slot + Math.floor(((q.slot - p.slot) * (ms - p.ms)) / (q.ms - p.ms));
+      return ms - p.ms > H ? null : p.slot;
+    },
+    /**
+     * When the chain reached `slot`: the earliest time any sighting within `extrapolateMs` of it puts there at the
+     * rate; further out, the rate from the oldest or the newest. Before the rate is known (a start, Helius back from
+     * an outage): the sightings alone, -Infinity before the oldest (earlier than anything kept, so `at` has nothing
+     * there) and null past the newest.
+     */
+    timeOf(slot: number): number | null {
+      if (!pts.length) return null;
+      const j0 = from("slot", slot), r = msPerSlot(), f = pts[0], l = pts[pts.length - 1];
+      if (r == null) {
+        if (j0 === pts.length) return null;
+        const q = pts[j0];
+        if (q.slot === slot) return q.ms;
+        if (j0 === 0) return -Infinity;
+        const p = pts[j0 - 1];
+        return p.ms + ((slot - p.slot) * (q.ms - p.ms)) / (q.slot - p.slot);
+      }
+      let best = Infinity;
+      for (let j = from("slot", slot - H / r); j < pts.length && pts[j].slot <= slot + H / r; j++) {
+        best = Math.min(best, pts[j].ms + (slot - pts[j].slot) * r);
+      }
+      if (best < Infinity) return best;
+      if (slot < f.slot) return f.ms - (f.slot - slot) * r;
+      if (slot > l.slot) return l.ms + (slot - l.slot) * r;
+      const p = pts[j0 - 1], q = pts[j0];   // Helius quiet between them
+      return p.ms + ((slot - p.slot) * (q.ms - p.ms)) / (q.slot - p.slot);
+    },
+  };
+}
+
+/**
  * When to judge a coin. Two things must hold:
  * - `minAge` has passed on the coin's clock, which starts when the trade feed reached the launch (`feedMs`).
- * - The feed has delivered `windowSlots` past the launch, so the trades of the coin's first seconds are in. After a
- *   stall, the timers fire before the backlog of stream data is read: a clock alone would judge on a half-read window.
+ * - The feed has delivered the chain's first `minAge` after the launch: up to the chain's slot (`chainClock`) `minAge`
+ *   after the chain reached the launch's slot, both read off Helius's clock, and never less than `windowSlots` past the
+ *   launch (all there is when Helius has nothing for it, or no launch feed). Not `minAge` after the first sighting: a
+ *   coin only a lagging stream saw is first seen late (4P95cUk4, 12-09, 232 s behind), and a Helius running late would
+ *   put the end of its window early. After a stall, the timers fire
+ *   before the backlog of stream data is read, and a stream that paused part way through a coin's first 30 s replays
+ *   it after: a clock alone would judge on a half-read window.
  * A feed that stays behind for `maxWait` gets no verdict (a gap), never a false "dead". Nor does a coin whose trades
  * the feed jumped over (`holes`, from `feedSlots`): asked first, as `reached` takes the jump for reaching it.
  */
-export function judgeWhen(s: Sighting, now: number, feedSlot: number, o: JudgeOpts, holes: readonly Hole[] = []): When {
+export function judgeWhen(s: Sighting, now: number, feedSlot: number, o: JudgeOpts, holes: readonly Hole[] = [],
+  chain: ChainView = NO_CHAIN): When {
   if (holed(s.slot, holes)) return { skipped: true };
-  const fed = feedSlot >= s.slot + o.windowSlots;
+  const launched = chain.timeOf(s.slot);   // null or -Infinity: Helius has nothing for it, so no target past the floor
+  const target = launched == null ? null : chain.at(launched + o.minAge);
+  const fed = feedSlot >= Math.max(s.slot + o.windowSlots, target ?? -Infinity);
   if (s.feedMs != null && now >= s.feedMs + o.minAge && fed) return { now: true };
   if (now - s.seenMs >= o.maxWait) return { giveUp: true };
   return { wait: s.feedMs != null && now < s.feedMs + o.minAge ? s.feedMs + o.minAge - now : o.poll };
