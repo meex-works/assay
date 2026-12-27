@@ -16,7 +16,7 @@ post:
   channel: telegram
   market_details: false
   min_age: 30s
-  stay_pure_for: 0s
+  stay_pure_for: 30s            # posted only if the checklist still holds this long after the verdict (src/stay.ts)
   max_posts_per_hour: 30
   edit_on_break: true
   watch_for: 15m

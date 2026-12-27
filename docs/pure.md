@@ -212,10 +212,10 @@ post:
   channel: telegram
   market_details: false        # never: no price, mcap, volume, holders, chart
   min_age: 30s                 # how long after launch before a coin can be posted
-  stay_pure_for: 0s            # require the checklist to hold this long first
+  stay_pure_for: 30s           # require the checklist to hold this long first: posted at 1:00
   max_posts_per_hour: 30
   edit_on_break: true
-  watch_for: 15m               # keep checking, and edit, for this long after posting
+  watch_for: 15m               # keep checking, and edit, for this long after the verdict
   confirm_at: [5m, 15m]        # "Still pure at 5:00"
   late_bundle_share_max: 0.10  # a late group's combined share that breaks purity
 thread:

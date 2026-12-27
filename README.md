@@ -23,8 +23,8 @@
 
 assay is curation for pump.fun coins, built on evidence instead of calls. It reads every launch from the chain, checks
 each one thirty seconds in, and posts the ones whose structure is honest (a small dev buy the dev still holds, no
-bundle, no known bad wallets among the first buyers, an original identity) to [Assay Office](https://t.me/assayoffice) on
-Telegram. Each post is watched for fifteen minutes and edited in place the moment that stops being true. It never shows
+bundle, no known bad wallets among the first buyers, an original identity) and still is at one minute to
+[Assay Office](https://t.me/assayoffice) on Telegram. Each post is watched until about fifteen minutes after launch and edited in place the moment that stops being true. It never shows
 a price. The same verdicts are on [assayoffice.xyz](https://assayoffice.xyz), in an overlay on pump.fun itself, and in a
 read-only JSON API that scripts and agents can call. It's for traders who'd rather read evidence than a call, and for
 anyone who wants to run their own instance with their own keys.
@@ -158,7 +158,7 @@ flowchart LR
   A -- "yes" --> J{"pure<br/>checklist"}
   F["funding lookups<br/>(RPC)"] -.-> J
   M["metadata · image · links"] -.-> J
-  J -- "pure + alive" --> P["post to Telegram<br/>with feedback buttons"]
+  J -- "pure + alive,<br/>still pure at 1:00" --> P["post to Telegram<br/>with feedback buttons"]
   J -- "1 in 5 held back" --> H["comparison set<br/>(watched, not posted)"]
   P --> WA["watch for 15 min"]
   H --> WA
@@ -186,9 +186,10 @@ flowchart LR
    bundle among the first buyers, no early buyers funded by a known disperser, not a serial creator, an original image,
    metadata and name, a linked Telegram that exists, and a holder-rewards setting that matches what the description
    promises. pump.fun's own mayhem agent is known by address and never counts against a coin.
-6. **Pure coins with at least ten independent buyers are posted** to Telegram with no market details. About one in five
-   (picked by a hash of the mint) is the comparison set instead: watched the same way, never posted. At most 30 posts
-   go out an hour.
+6. **Pure coins with at least ten independent buyers are posted at 1:00 (later when the feed runs behind), if they still
+   are.** From the verdict they're watched as below, and 30 seconds later the checklist runs again; a coin that breaks in between isn't posted and isn't in the
+   comparison set. Posts carry no market details. About one in five (picked by a hash of the mint) is the comparison
+   set instead: watched the same way, never posted. At most 30 posts go out an hour.
 7. **The watch runs for 15 minutes.** Every trade is checked. A late bundle, or the dev selling half their buy or more,
    breaks purity: the post is edited in place to say when and why, and the event goes into the coin's comment thread.
    A bundle selling and a move that isn't demand go into the thread too. A coin whose market cap falls under $2.75K is
@@ -208,6 +209,7 @@ sequenceDiagram
   Chain->>A: create transaction (0:00)
   A->>A: decode, track positions, look up early buyers' funding
   Note over A: 0:30 · alive? then the pure checklist
+  Note over A: 1:00 · still pure? (watched since 0:30, checked again)
   A->>TG: post (no prices) + "Disagree? Let's chat" buttons
   TG-->>G: Telegram copies the post into the group
   Chain->>A: every trade, as it lands

@@ -123,9 +123,10 @@ comments. `false`: post once and never edit.
 |---|---|---|
 | `gate` → `dev_buy_share.max` | `0.05` | the largest dev buy a pure coin can have (5% of supply) |
 | `gate` → `independent_buyers_min` | `10` | the `alive` threshold |
-| `post.min_age` | `30s` | when a coin is judged and posted |
+| `post.min_age` | `30s` | when a coin is judged |
+| `post.stay_pure_for` | `30s` | how long the checklist must hold after the verdict before a post (watched meanwhile, then checked again) |
 | `post.max_posts_per_hour` | `30` | beyond this, pure coins are recorded as "capped" and not posted |
-| `post.watch_for` | `15m` | how long a posted coin is watched |
+| `post.watch_for` | `15m` | how long a pure coin is watched, from the verdict |
 | `post.confirm_at` | `[5m, 15m]` | when "Still pure at …" is threaded |
 | `post.late_bundle_share_max` | `0.10` | a late group holding this share of supply breaks purity |
 | `thread.move_min` | `3` | a price move is mentioned only at 3× or more… |

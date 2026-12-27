@@ -13,6 +13,8 @@ export type Watch = {
   pure: boolean; brokeReason: string | null; events: number; lastEventMs: number; pending: string[];
   earlyWallets: Set<string>; bundle: Cluster | null; bundleSoldNoted: boolean; devSoldNoted: number; movesNoted: Set<number>;
   confirmed: Set<number>; checking: boolean; done: boolean; dead: boolean;
+  // when it broke and how it died: kept so a break seen before the post existed can be applied to it (handOver)
+  brokeMs: number | null; deadMs: number | null; deadLine: string | null;
 };
 export const watches = new Map<string, Watch>();
 
@@ -21,7 +23,7 @@ export function startWatch(coin: Coin, posted: boolean, channelMsg: number | nul
   early: Iterable<string> = coin.early().map((h) => h.wallet)) {
   const w: Watch = { coin, posted, channelMsg, text, judgedMs, pure: true, brokeReason: null, events: 0, lastEventMs: 0, pending: [],
     earlyWallets: new Set(early), bundle: null, bundleSoldNoted: false, devSoldNoted: 0, movesNoted: new Set(),
-    confirmed: new Set(), checking: false, done: false, dead: false };
+    confirmed: new Set(), checking: false, done: false, dead: false, brokeMs: null, deadMs: null, deadLine: null };
   watches.set(coin.launch.mint, w);
   return w;
 }
@@ -31,7 +33,7 @@ async function event(w: Watch, kind: string, text: string, triggerMs: number, br
   const at = Date.now(), c = w.coin;
   const line = `${clock(at - c.launch.seenMs)}  ${text}`;
   if (breaks && w.pure) {
-    w.pure = false; w.brokeReason = text;
+    w.pure = false; w.brokeReason = text; w.brokeMs = at;
     if (w.posted && w.channelMsg != null && cfg.thread.edit) {
       w.text = `${w.text}\n\nNo longer pure at ${clock(at - c.launch.seenMs)} after launch: ${lowerFirst(text)}`;
       try { await tg.edit(cfg.channel, w.channelMsg, w.text); } catch (e) { console.error(`[tape] edit failed: ${(e as Error).message}`); }
@@ -67,6 +69,7 @@ async function checkDead(w: Watch, triggerMs: number) {
   w.dead = true;
   const c = w.coin, at = Date.now();
   const line = `Dead at ${clock(at - c.launch.seenMs)} after launch: market cap fell under $${(mod.dead.mcUsd / 1000).toFixed(2).replace(/0$/, "")}K.`;
+  w.deadMs = at; w.deadLine = line;
   if (w.posted && w.channelMsg != null) {
     w.text = `${w.text}\n\n${line} No longer watched.`;
     try { await tg.edit(cfg.channel, w.channelMsg, w.text); } catch (e) { console.error(`[tape] edit failed: ${(e as Error).message}`); }
@@ -76,6 +79,29 @@ async function checkDead(w: Watch, triggerMs: number) {
   insTimeline.run(c.launch.mint, at, "dead", line, +w.posted, at - triggerMs);
   if (w.posted && w.channelMsg != null && w.events < cfg.thread.maxEvents) { w.pending.push(`${clock(at - c.launch.seenMs)}  ${line}`); await flush(w); }
   w.done = true;
+}
+
+/**
+ * The stay_pure_for wait's watch (src/stay.ts) becomes the post's once the post row is written. A break or death seen
+ * while the post was being sent found the coin unposted and no post row to mark (light review 12-27): it's applied now,
+ * as event() and checkDead would have: the post's edit, the row's state, the thread.
+ */
+export async function handOver(w: Watch, channelMsg: number | null, text: string) {
+  Object.assign(w, { posted: channelMsg != null, channelMsg, text });
+  const c = w.coin, mint = c.launch.mint, lines: string[] = [];
+  if (w.brokeMs != null && w.brokeReason) {
+    if (w.posted && cfg.thread.edit) w.text = `${w.text}\n\nNo longer pure at ${clock(w.brokeMs - c.launch.seenMs)} after launch: ${lowerFirst(w.brokeReason)}`;
+    setPostBroke.run(w.brokeMs, w.brokeReason, w.text, mint);
+    lines.push(`${clock(w.brokeMs - c.launch.seenMs)}  ${w.brokeReason}`);
+  }
+  if (w.deadMs != null && w.deadLine) {
+    if (w.posted) w.text = `${w.text}\n\n${w.deadLine} No longer watched.`;
+    setPostDead.run(w.deadMs, w.deadLine, w.text, mint);
+    lines.push(`${clock(w.deadMs - c.launch.seenMs)}  ${w.deadLine}`);
+  }
+  if (!lines.length || !w.posted || w.channelMsg == null) return;
+  try { await tg.edit(cfg.channel, w.channelMsg, w.text); } catch (e) { console.error(`[tape] edit failed: ${(e as Error).message}`); }
+  if (w.events < cfg.thread.maxEvents) { w.pending.push(...lines); await flush(w); }
 }
 
 /** Called on every trade of a watched coin. Cheap checks inline; funder-dependent checks run at most one at a time. */

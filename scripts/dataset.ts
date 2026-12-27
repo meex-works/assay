@@ -181,7 +181,7 @@ ${list.map((f) => `- ${f.name}: ${f.rows.toLocaleString("en-US")} coins`).join("
 | alive | 1 when it had ten or more independent buyers at 0:30 |
 | pure | 1 when no check failed and the picture and metadata could be read (original isn't unknown) |
 | ${CHECKS.join(", ")} | each check's result: pass, fail or unknown (it couldn't be read). Empty: not asked. dev_holding is only written when it fails |
-| group | for coins that were pure and alive: posted (sent to the channel), held_back (held back for the comparison, by the first byte of the mint's SHA-256) or neither (not held back and never sent: the hourly limit) |
+| group | for coins that were pure and alive: posted (sent to the channel), held_back (held back for the comparison, by the first byte of the mint's SHA-256) or neither (not held back and never sent: the hourly limit). Empty for a coin judged late, or (since posts moved to 1:00) one that stopped being pure before its post: neither group has those |
 | broke_after_s | for those coins: seconds from launch until the watch saw it break, if it did |
 | dark_hour | 1 when the coin launched in an hour our trade feed was down or mostly down, when most coins read dead. Up to ${iso(windowTo)} these are the scorecard's own dark hours; after it, the same rule run over every hour of this copy |
 | feed_gap | why our trade feed couldn't support this verdict, if it couldn't: before_feed (written before the feed reached the coin, so it saw none of its trades), no_feed (the feed never delivered the launch) or judged_late (the feed reached it more than a minute after launch, so it was judged on a feed far behind) |

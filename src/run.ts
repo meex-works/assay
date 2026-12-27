@@ -20,11 +20,12 @@ import { isControl as isControlBy } from "./group.ts";
 // 12-03: SQLite's default cache is 2 MB; against a large database on network storage nearly every index write was a disk
 // read on the only thread. 128 MB keeps the hot index pages in memory (inside the service's memory limit; the API process keeps its own).
 db.exec("PRAGMA cache_size = -131072");
-import { onTrade, startWatch, tick, watches } from "./tape.ts";
+import { handOver, onTrade, startWatch, tick, watches, type Watch } from "./tape.ts";
+import { stayPure } from "./stay.ts";
 import * as tg from "./telegram.ts";
 
 const coins = new Map<string, Coin>();
-const stats = { deadMc: 0, launches: 0, grpcLaunches: 0, heliusLaunches: 0, evaluated: 0, dead: 0, pure: 0, alive: 0, posted: 0, control: 0, capped: 0, behind: 0, late: 0 };
+const stats = { deadMc: 0, launches: 0, grpcLaunches: 0, heliusLaunches: 0, evaluated: 0, dead: 0, pure: 0, alive: 0, posted: 0, control: 0, capped: 0, behind: 0, late: 0, brokeInWait: 0 };
 const postTimes: number[] = [];
 const CONTROL_SHARE = mod.controlShare;   // this share of pure coins is watched but not posted: the comparison set for H7
 const isControl = (mint: string) => isControlBy(mint, CONTROL_SHARE);   // the same pick the site and the scorecard use
@@ -129,20 +130,43 @@ async function judge(c: Coin, upTo: number | null) {
     return;
   }
   const early = w.early().map((h) => h.wallet);   // the watch's late buyers are those after the verdict's window
-  const text = postText(c, v, at);
-  while (postTimes.length && at - postTimes[0] > 3_600_000) postTimes.shift();
+  // stay_pure_for (src/stay.ts): watched unposted through the wait, then the checklist again on the coin as it stands.
+  // Before the group is picked, so a coin that breaks in the wait is in neither group: a `broke_before_post` gap.
+  let post = v, postAt = at, watch: Watch | null = null;
+  if (cfg.stayPureFor > 0) {
+    watch = mod.watch ? startWatch(c, false, null, postText(c, v, at), at, early) : null;
+    const s = await stayPure({ stayFor: cfg.stayPureFor, watch, recheck: async () => {
+      const mcNow = c.mc();
+      if (mod.dead.enabled && mcNow != null && mcNow < mod.dead.mcUsd) return { dead: `market cap about $${Math.round(mcNow)}` };
+      return evaluate(w, c);
+    } });
+    if (!s.ok) {
+      stats.brokeInWait++;
+      if (watch) watch.done = true;   // its break is on the timeline; nothing after it is posted or threaded
+      insGap.run(Date.now(), "broke_before_post", l.mint, s.reason.slice(0, 300));
+      return;
+    }
+    post = s.verdict; postAt = Date.now();
+  }
+  const text = postText(c, post, postAt);
+  while (postTimes.length && postAt - postTimes[0] > 3_600_000) postTimes.shift();
   const capped = postTimes.length >= cfg.maxPostsPerHour;
   if (isControl(l.mint) || capped) {
     capped ? stats.capped++ : stats.control++;
-    insPost.run(l.mint, at, null, null, text, capped ? "capped" : "control");
-    if (mod.watch) startWatch(c, false, null, text, at, early);
+    insPost.run(l.mint, postAt, null, null, text, capped ? "capped" : "control");
+    if (watch) await handOver(watch, null, text);
+    else if (mod.watch) startWatch(c, false, null, text, postAt, early);
     return;
   }
-  const msg = await tg.post(cfg.channel, text);   // null when post.telegram is off
-  postTimes.push(at); stats.posted++;
-  insPost.run(l.mint, at, msg, null, text, msg == null ? "unposted" : "pure");
-  if (mod.watch) startWatch(c, msg != null, msg, text, at, early);
-  console.log(`[post] ${l.symbol} ${l.mint} at ${((at - l.seenMs) / 1000).toFixed(1)}s, ${v.independent} independent buyers`);
+  let msg: number | null;
+  try { msg = await tg.post(cfg.channel, text); }   // null when post.telegram is off
+  catch (e) { if (watch) watch.done = true; throw e; }   // no post row: the wait's watch ends with it
+  postTimes.push(postAt); stats.posted++;
+  insPost.run(l.mint, postAt, msg, null, text, msg == null ? "unposted" : "pure");
+  // the wait's watch carries on as the post's; a break while the post was being sent is applied to it now
+  if (watch) await handOver(watch, msg, text);
+  else if (mod.watch) startWatch(c, msg != null, msg, text, postAt, early);
+  console.log(`[post] ${l.symbol} ${l.mint} at ${((postAt - l.seenMs) / 1000).toFixed(1)}s, ${post.independent} independent buyers`);
 }
 
 // ── housekeeping ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -183,7 +207,7 @@ setInterval(() => {
   const m = { ...stats, coins: coins.size, watches: watches.size, feeds: feedStats, behindSlots: mod.grpc && heliusSlot ? Math.max(0, heliusSlot - feedStats.grpc.maxSlot) : null, prune: { ...pruneStats }, rpc: rpcStats, funding: { ...fundStats, memory: fundMemory() }, meta: metaStats, prices: priceStats, telegram: tg.tgStats, rssMb: Math.round(process.memoryUsage().rss / 1e6) };
   insMetric.run(Date.now(), JSON.stringify(m));
   pruneStats.maxChunkMs = 0;
-  console.log(`[${new Date().toISOString().slice(11, 19)}] launches ${stats.launches} (grpc ${stats.grpcLaunches}, helius ${stats.heliusLaunches}) · judged ${stats.evaluated} · dead ${stats.dead} (under $${mod.dead.mcUsd}: ${stats.deadMc}) · pure+alive ${stats.posted + stats.control + stats.capped} (posted ${stats.posted}, control ${stats.control}, capped ${stats.capped}) · late ${stats.late} · behind ${stats.behind} (${m.behindSlots ?? "-"} slots) · prune ${m.prune.maxChunkMs} ms · meta ${metaStats.ok}/${metaStats.ok + metaStats.failed} · rpc ${rpcStats.calls} (429 ${rpcStats.throttled}) · watches ${watches.size} · ${m.rssMb} MB`);
+  console.log(`[${new Date().toISOString().slice(11, 19)}] launches ${stats.launches} (grpc ${stats.grpcLaunches}, helius ${stats.heliusLaunches}) · judged ${stats.evaluated} · dead ${stats.dead} (under $${mod.dead.mcUsd}: ${stats.deadMc}) · pure+alive ${stats.posted + stats.control + stats.capped} (posted ${stats.posted}, control ${stats.control}, capped ${stats.capped}) · late ${stats.late} · broke in the wait ${stats.brokeInWait} · behind ${stats.behind} (${m.behindSlots ?? "-"} slots) · prune ${m.prune.maxChunkMs} ms · meta ${metaStats.ok}/${metaStats.ok + metaStats.failed} · rpc ${rpcStats.calls} (429 ${rpcStats.throttled}) · watches ${watches.size} · ${m.rssMb} MB`);
 }, 60_000);
 
 // ── resume after a restart: rebuild the last 30 minutes of coins from disk, and the watches of their posts ──────────
@@ -223,15 +247,24 @@ function resume(): number {
     scheduleJudge(c);
   }
   if (rejudged || holed) console.log(`resume: ${rejudged} coins judged from disk, ${holed} left as feed_behind gaps (their trades span the restart)`);
+  // judged pure and alive, but not posted or held back when the process stopped (in the stay_pure_for wait, or its post
+  // in flight): it never will be now, so it's in neither group, and the gap says why (light review 12-27)
+  const cut = db.prepare(`SELECT c.mint FROM checks c WHERE c.at_ms > ? AND c.stage = 't30' AND c.pure = 1
+      AND NOT EXISTS (SELECT 1 FROM posts p WHERE p.mint = c.mint)
+      AND NOT EXISTS (SELECT 1 FROM gaps g WHERE g.sig = c.mint AND g.kind IN ('judged_late', 'broke_before_post', 'restart_before_post'))`).all(since) as { mint: string }[];
+  for (const r of cut) insGap.run(Date.now(), "restart_before_post", r.mint, "");
+  if (cut.length) console.log(`resume: ${cut.length} pure coins were waiting to be posted: restart_before_post gaps`);
   let watched = 0;
-  const verdict = db.prepare(`SELECT result_json FROM checks WHERE mint = ? AND stage = 't30' ORDER BY at_ms DESC LIMIT 1`);
+  const verdict = db.prepare(`SELECT result_json, at_ms FROM checks WHERE mint = ? AND stage = 't30' ORDER BY at_ms DESC LIMIT 1`);
   for (const p of db.prepare(`SELECT * FROM posts WHERE posted_ms > ?`).all(since) as any[]) {
     const c = coins.get(p.mint);
     // watches run on the launch's own time, like src/tape.ts (not the coin's trade clock)
     const sinceLaunch = c ? Date.now() - c.launch.seenMs : Infinity;
     if (!c || sinceLaunch > cfg.minAge + cfg.watchFor) continue;
-    const upTo = JSON.parse((verdict.get(p.mint) as { result_json: string } | undefined)?.result_json ?? "{}").upToSlot;   // its view, as judged
-    const w = startWatch(c, p.channel_msg != null, p.channel_msg, p.text, p.posted_ms, (upTo == null ? c : c.window(upTo)).early().map((h) => h.wallet));
+    const v = verdict.get(p.mint) as { result_json: string; at_ms: number } | undefined;
+    const upTo = JSON.parse(v?.result_json ?? "{}").upToSlot;   // its view, as judged
+    // judged at the verdict, as the live watch is (with stay_pure_for the post comes after it)
+    const w = startWatch(c, p.channel_msg != null, p.channel_msg, p.text, v?.at_ms ?? p.posted_ms, (upTo == null ? c : c.window(upTo)).early().map((h) => h.wallet));
     w.pure = p.state !== "broken"; w.brokeReason = p.broke_reason; w.events = p.events ?? 0;
     for (const at of cfg.confirmAt) if (sinceLaunch >= at) w.confirmed.add(at);   // past confirmations aren't sent late
     const kinds = new Set((db.prepare(`SELECT kind FROM timeline WHERE mint = ?`).all(p.mint) as any[]).map((x) => x.kind));

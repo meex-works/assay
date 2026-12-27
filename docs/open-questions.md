@@ -15,7 +15,7 @@
 | public surface | a free demo at assay.meex.work and a Telegram channel; no X account |
 | the channel | posts pure launches, not good coins; no market details; edits a post in place when purity breaks ([pure.md](pure.md)) |
 | X | one mindshare source among several, low trust and capped; optional |
-| channel timing | post at 30 s; watch for 15 min, confirm at 5 and 15 min, edit within seconds if a late bundle breaks purity |
+| channel timing | judge at 30 s, post at 1:00 if still pure (`stay_pure_for`); watch for 15 min, confirm at 5 and 15 min, edit within seconds if a late bundle breaks purity |
 | the channel | **Assay Office**, [t.me/assayoffice](https://t.me/assayoffice) |
 | the voice | deadpan details only: facts with their numbers, plain words ([pure.md](pure.md#voice)) |
 | the thread | every posted coin's history under its post (comments by default); a price move only with what made it, and only when it isn't demand |
