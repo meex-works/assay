@@ -25,6 +25,15 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // and retrying the same slot would never connect.
 const TOO_OLD = /out_of_range|not available|from.?slot/i;
 
+/**
+ * The gRPC channel's options. 12-27: grpc-js leaves HTTP/2 at Node's default 64 KB flow-control window, and the server
+ * may send only a window's worth per round trip: ~1.4 MB/s from the box (20 ms). pump.fun outgrew that by late December
+ * (~55 tx/s on 11-24, ~480 tx/s on 12-27) and the stream fell further behind every minute: 850 slots before the
+ * 12-27 restart, every pure coin judged late, no post from 12-24 on. A Mac probe the same day, the same subscription for
+ * 45 s each: 64 KB fell 10 slots behind every 5 s (185 tx/s); 16 MB stayed at the tip (384 tx/s).
+ */
+export const GRPC_OPTIONS = { "grpc.max_receive_message_length": 64 * 1024 * 1024, "grpc-node.flow_control_window": 16 * 1024 * 1024 };
+
 // 11-26 (confirmed with the provider's support): destroy()/end() only close OUR side, so the server kept the subscription,
 // and one of the plan's two stream slots, for ~40 s after each drop ("8 RESOURCE_EXHAUSTED: Concurrent Yellowstone
 // Geyser stream limit reached" on the reconnect). cancel() ends it server-side; our own cancel echoes back as CANCELLED,
@@ -47,7 +56,7 @@ export async function runGrpc(onTx: (d: Decoded) => void, savedSlot = 0): Promis
     let stopping: string | null = null;
     const stop = (why: string) => { if (stopping) return; stopping = why; try { stream?.cancel(); } catch {} };
     try {
-      client ??= new Client(mod.providers.grpc_endpoint, token, { "grpc.max_receive_message_length": 64 * 1024 * 1024 });
+      client ??= new Client(mod.providers.grpc_endpoint, token, GRPC_OPTIONS);
       stream = await client.subscribe();
       current = stream;
       const done = new Promise<void>((resolve) => {

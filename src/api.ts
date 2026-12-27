@@ -44,7 +44,7 @@ function summary() {
     judged: j.n, dead: j.dead ?? 0, pureAlive: j.pure ?? 0, fails,
     posted: watched("posted"), control: watched("control"), editLatencyMs: med(lat),
     feedback: mod.feedback, deadMcUsd: mod.dead.enabled ? mod.dead.mcUsd : null,
-    health: { lastMetric, rssMb: m?.rssMb ?? null, grpcReconnects: m?.feeds?.grpc?.reconnects ?? null, metaOk: m?.meta ? m.meta.ok / Math.max(1, m.meta.ok + m.meta.failed) : null },
+    health: { lastMetric, rssMb: m?.rssMb ?? null, grpcReconnects: m?.feeds?.grpc?.reconnects ?? null, behindSlots: m?.behindSlots ?? null, metaOk: m?.meta ? m.meta.ok / Math.max(1, m.meta.ok + m.meta.failed) : null },
   };
 }
 
