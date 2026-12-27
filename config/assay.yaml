@@ -37,7 +37,7 @@ checks:
 
 # Where pure launches go.
 post:
-  telegram: true         # post to the channel below. Off = judge and watch, never post.
+  telegram: false        # post to the channel below. Off = judge and watch, never post. Off since 2026-12-27.
   dry: false             # print every post, edit and comment to the console instead of sending it
   channel: "@assayoffice"
   control_share: 0.2     # this share of pure coins is watched but never posted: the comparison set
