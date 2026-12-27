@@ -243,7 +243,7 @@ function renderScorecard(sc) {
   const p = sc.pure, np = sc.notPure;
   const tooFew = p.ci95 && p.ci95.lo <= o.rate && o.rate <= p.ci95.hi;
   rows.push(el("tr", { class: "pure-row" },
-    el("td", {}, el("span", { class: "k", text: "Pure: every check passed" }), el("span", { class: "d", text: "What the channel posts." }), tooFew ? el("span", { class: "d note", text: `Too few to call: ${n0(p.n)} coins.` }) : null),
+    el("td", {}, el("span", { class: "k", text: "Pure: every check passed" }), el("span", { class: "d", text: "What the channel posted until 27 December 2026." }), tooFew ? el("span", { class: "d note", text: `Too few to call: ${n0(p.n)} coins.` }) : null),
     el("td", { class: "num pass-n", "data-k": "pure" }, pct1(p.rate), el("span", { class: "d", text: `${n0(p.n)} coins` })),
     el("td", { class: "num fail-n", "data-k": "not pure" }, pct1(np.rate), el("span", { class: "d", text: `${n0(np.n)} coins` })),
     el("td", { class: `num ratio-n ${ratioCls(sc.pureLift)}`, text: `${sc.pureLift.toFixed(1)}×` }),

@@ -20,7 +20,8 @@ const llms = () => `# Assay Office
 
 > The public end of assay (https://github.com/meex-works/assay): every pump.fun launch checked 30 seconds in; pure
 > launches (honest structure: small dev buy, no bundle, no known bad wallets early, original identity, honest links)
-> are posted to https://t.me/assayoffice with no market details, watched for 15 minutes, and edited if purity breaks.
+> were posted to https://t.me/assayoffice until 27 December 2026 (no market details, watched for 15 minutes, edited if purity
+> broke). Every launch is still judged and watched here.
 
 - [Home](${ORIGIN}/): the record so far, a lookup for any coin since 4 Nov 2026 (its checks, the first coin with the same picture, how it ended), the tape
 - [Scorecard](${ORIGIN}/scorecard): each 0:30 check set against whether the coin graduated off its bonding curve three days later; data at ${ORIGIN}/scorecard.json

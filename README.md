@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://assayoffice.xyz"><img src=".github/assets/banner.png" alt="assay: evidence for the trenches. Every pump.fun launch, checked thirty seconds in; the pure ones are posted to Assay Office on Telegram, watched, and edited if that changes. No prices, ever." width="100%"></a>
+  <a href="https://assayoffice.xyz"><img src=".github/assets/banner.png" alt="assay: evidence for the trenches. Every pump.fun launch, checked thirty seconds in; the pure ones were posted to Assay Office on Telegram until 27 December 2026, watched, and edited if that changed. No prices, ever." width="100%"></a>
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@
 assay is curation for pump.fun coins, built on evidence instead of calls. It reads every launch from the chain, checks
 each one thirty seconds in, and posts the ones whose structure is honest (a small dev buy the dev still holds, no
 bundle, no known bad wallets among the first buyers, an original identity) and still is at one minute to
-[Assay Office](https://t.me/assayoffice) on Telegram. Each post is watched until about fifteen minutes after launch and edited in place the moment that stops being true. It never shows
+[Assay Office](https://t.me/assayoffice) on Telegram (until 27 December 2026; the channel stays up). Each post is watched until about fifteen minutes after launch and edited in place the moment that stops being true. It never shows
 a price. The same verdicts are on [assayoffice.xyz](https://assayoffice.xyz), in an overlay on pump.fun itself, and in a
 read-only JSON API that scripts and agents can call. It's for traders who'd rather read evidence than a call, and for
 anyone who wants to run their own instance with their own keys.
@@ -233,7 +233,7 @@ sequenceDiagram
   <br><sub>Two real posts, captured from Telegram's public embed on 7 December 2026 (UTC). Left: posted 6 December, 12:26 UTC. Right: posted 27 November, 02:59 UTC.</sub>
 </p>
 
-**[Assay Office](https://t.me/assayoffice)** on Telegram posts pure launches and never prices. Posts are edited in place,
+**[Assay Office](https://t.me/assayoffice)** on Telegram posted pure launches until 27 December 2026, and never prices. Posts are edited in place,
 never deleted. Three real closing lines from the channel:
 
 ```
@@ -329,7 +329,7 @@ flowchart TB
 | `metadata` | on | fetch metadata, image and links | originality rests on the on-chain metadata URI and name/ticker; no link checks |
 | `checks.<name>` | on | each rule of the checklist, separately | that rule is skipped, never counted as failed |
 | `dead.enabled` | on | coins under `dead.mc_usd` ($2,750) at 0:30 aren't posted; a posted coin that falls under is edited and its watch ends | market cap is ignored (under three outside buyers is still dead) |
-| `post.telegram` | on | post pure launches to `post.channel` | judge and watch only: the database and site still fill |
+| `post.telegram` | off (since 27 Dec 2026) | post pure launches to `post.channel` | judge and watch only: the database and site still fill |
 | `post.dry` | off | print posts, edits and comments instead of sending them | — |
 | `post.control_share` | 0.2 | the share of pure coins held back as the comparison set | `0` posts every pure coin |
 | `watch` | on | the 15-minute watch, edits and threads | post once, never edit |
