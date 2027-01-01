@@ -1,15 +1,16 @@
 <p align="center">
-  <a href="https://assayoffice.xyz"><img src=".github/assets/banner.png" alt="assay: evidence for the trenches. Every pump.fun launch, checked thirty seconds in; the pure ones were posted to Assay Office on Telegram until 27 December 2026, watched, and edited if that changed. No prices, ever." width="100%"></a>
+  <img src=".github/assets/banner.png" alt="assay: evidence for the trenches. Every pump.fun launch, checked thirty seconds in; the pure ones were posted to Assay Office on Telegram until 27 December 2026, watched, and edited if that changed. No prices, ever." width="100%">
 </p>
 
 <p align="center">
-  <a href="#how-it-works"><img src="https://img.shields.io/badge/status-silent_run-D9A441?labelColor=1A1D22" alt="Status: the silent run"></a>
+  <a href="#how-it-works"><img src="https://img.shields.io/badge/status-retired-D9A441?labelColor=1A1D22" alt="Status: retired"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-D9A441?labelColor=1A1D22" alt="MIT license"></a>
   <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-22.18%2B-D9A441?labelColor=1A1D22" alt="Node.js 22.18 or newer"></a>
   <a href="docs/verified.md"><img src="https://img.shields.io/badge/verified-on_mainnet-D9A441?labelColor=1A1D22" alt="Claims verified on mainnet"></a>
-  <a href="https://assayoffice.xyz"><img src="https://img.shields.io/badge/live-assayoffice.xyz-D9A441?labelColor=1A1D22" alt="Live at assayoffice.xyz"></a>
   <a href="https://t.me/assayoffice"><img src="https://img.shields.io/badge/@assayoffice-1A1D22?logo=telegram&logoColor=white" alt="Assay Office on Telegram"></a>
 </p>
+
+**Retired on 1 January 2027.** We switched off the engine, the site and the API. The code stays here as it was.
 
 <p align="center">
   <a href="https://assayoffice.xyz"><b>assayoffice.xyz</b></a> ·
